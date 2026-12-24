@@ -1,0 +1,34 @@
+# Push a tag like v0.1.0 to build the binary and publish a release.
+# Only macOS on Intel for now. More systems: turn the job into a matrix.
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  TARGET: x86_64-apple-darwin
+  MACOSX_DEPLOYMENT_TARGET: "10.12"
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  release:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must match the version in Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME, but Cargo.toml says $version"
+            exit 1
+          fi
+      - run: rustup update stable && rustup default stable
+      - run: rustup target add "$TARGET"
+      - run: cargo test --locked
+      - run: cargo build --locked --release --target "$TARGET"
+      - run: tar -czf "moy-$TARGET.tar.gz" -C "target/$TARGET/release" moy
+      - run: shasum -a 256 "moy-$TARGET.tar.gz" > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --generate-notes "moy-$TARGET.tar.gz" SHA256SUMS

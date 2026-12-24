@@ -1,0 +1,465 @@
+//! File work. Everything that changes the disk is here.
+
+use crate::term::{reason, show};
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+pub fn exists(path: &Path) -> bool {
+    // Not Path::exists: a dead link is still something.
+    fs::symlink_metadata(path).is_ok()
+}
+
+fn at(path: &Path, e: io::Error) -> String {
+    format!("{}: {}", show(path), reason(&e))
+}
+
+/// Folder entries, sorted by name.
+pub fn entries(dir: &Path) -> Result<Vec<(OsString, PathBuf)>, String> {
+    let mut all = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|e| at(dir, e))? {
+        let entry = entry.map_err(|e| at(dir, e))?;
+        all.push((entry.file_name(), entry.path()));
+    }
+    all.sort();
+    Ok(all)
+}
+
+// ---------------------------------------------------------------- comparing
+
+/// Same size, same bytes, same executable bits. Dates do not matter.
+pub fn same_file(a: &Path, b: &Path) -> Result<bool, String> {
+    let (ma, mb) = (
+        fs::symlink_metadata(a).map_err(|e| at(a, e))?,
+        fs::symlink_metadata(b).map_err(|e| at(b, e))?,
+    );
+    if !ma.is_file() || !mb.is_file() || ma.len() != mb.len() {
+        return Ok(false);
+    }
+    if (ma.mode() ^ mb.mode()) & 0o111 != 0 {
+        return Ok(false);
+    }
+    let mut fa = File::open(a).map_err(|e| at(a, e))?;
+    let mut fb = File::open(b).map_err(|e| at(b, e))?;
+    let (mut ba, mut bb) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let n = fa.read(&mut ba).map_err(|e| at(a, e))?;
+        if n == 0 {
+            return Ok(fb.read(&mut bb[..1]).map_err(|e| at(b, e))? == 0);
+        }
+        if fb.read_exact(&mut bb[..n]).is_err() || ba[..n] != bb[..n] {
+            return Ok(false);
+        }
+    }
+}
+
+/// Files or whole folders: the same names, and every file the same.
+/// A link anywhere means "not the same".
+pub fn same(a: &Path, b: &Path) -> Result<bool, String> {
+    let (ma, mb) = (
+        fs::symlink_metadata(a).map_err(|e| at(a, e))?,
+        fs::symlink_metadata(b).map_err(|e| at(b, e))?,
+    );
+    if !(ma.is_dir() && mb.is_dir()) {
+        return same_file(a, b);
+    }
+    let (ea, eb) = (entries(a)?, entries(b)?);
+    if ea.len() != eb.len() {
+        return Ok(false);
+    }
+    for ((na, pa), (nb, pb)) in ea.iter().zip(&eb) {
+        if na != nb || !same(pa, pb)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Are both names the very same thing on disk?
+pub fn same_inode(a: &Path, b: &Path) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+/// How a folder in the system differs from the one in the package.
+#[derive(Default)]
+pub struct Diff {
+    pub same: usize,
+    pub differs: Vec<PathBuf>,
+    /// Only in the system, and may be taken into the package.
+    pub extra: Vec<PathBuf>,
+    /// Only in the system, and never taken: links, keys, a nested .git.
+    pub stays: Vec<(PathBuf, &'static str)>,
+}
+
+/// `rel` is where the folder is below home; paths in the result are below it.
+pub fn diff(system: &Path, package: &Path, rel: &Path) -> Result<Diff, String> {
+    fn walk(
+        system: &Path,
+        package: &Path,
+        rel: &Path,
+        sub: &Path,
+        out: &mut Diff,
+    ) -> Result<(), String> {
+        for (name, path) in entries(&system.join(sub))? {
+            let sub = sub.join(&name);
+            let ours = package.join(&sub);
+            let meta = fs::symlink_metadata(&path).map_err(|e| at(&path, e))?;
+            if name == ".DS_Store" {
+                continue;
+            } else if name == ".git" {
+                out.stays.push((sub, "git data"));
+            } else if meta.is_symlink() {
+                out.stays.push((sub, "link"));
+            } else if meta.is_dir() {
+                if exists(&ours) && !ours.is_dir() {
+                    out.differs.push(sub);
+                } else {
+                    walk(system, package, rel, &sub, out)?;
+                }
+            } else if !meta.is_file() {
+                out.stays.push((sub, "not a file"));
+            } else if exists(&ours) {
+                if same_file(&path, &ours)? {
+                    out.same += 1;
+                } else {
+                    out.differs.push(sub);
+                }
+            } else if is_private(&rel.join(&sub), &path) {
+                out.stays.push((sub, "private"));
+            } else {
+                out.extra.push(sub);
+            }
+        }
+        Ok(())
+    }
+    let mut out = Diff::default();
+    walk(system, package, rel, Path::new(""), &mut out)?;
+    Ok(out)
+}
+
+/// Must this file never be taken into a package? `rel` is below home.
+pub fn is_private(rel: &Path, path: &Path) -> bool {
+    if rel.starts_with(".gnupg") {
+        return true;
+    }
+    if !rel.starts_with(".ssh") {
+        return false;
+    }
+    let name = rel.file_name().unwrap_or_default().to_string_lossy();
+    if name.starts_with("id_") && !name.ends_with(".pub") {
+        return true;
+    }
+    let mut head = Vec::new();
+    match File::open(path).and_then(|f| f.take(4096).read_to_end(&mut head)) {
+        Ok(_) => {
+            let head = String::from_utf8_lossy(&head);
+            head.contains("PRIVATE KEY") || head.starts_with("PuTTY-User-Key-File")
+        }
+        // It cannot be checked, so it is not taken.
+        Err(_) => true,
+    }
+}
+
+/// The first thing below `path` (or `path` itself) for which `bad` is true.
+pub fn find(path: &Path, bad: &dyn Fn(&Path, &fs::Metadata) -> bool) -> Option<PathBuf> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if bad(path, &meta) {
+        return Some(path.to_path_buf());
+    }
+    if !meta.is_dir() {
+        return None;
+    }
+    entries(path).ok()?.iter().find_map(|(_, p)| find(p, bad))
+}
+
+// ------------------------------------------------------------------ backups
+
+fn backup_number(name: &OsStr, of: &OsStr) -> Option<u32> {
+    let rest = name.to_str()?.strip_prefix(of.to_str()?)?;
+    match rest.strip_prefix(".back")? {
+        "" => Some(1),
+        n => n.strip_prefix('.')?.parse().ok().filter(|n| *n > 1),
+    }
+}
+
+fn newest_number(path: &Path) -> u32 {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return 0;
+    };
+    let all = entries(dir).unwrap_or_default();
+    let numbers = all.iter().filter_map(|(n, _)| backup_number(n, name));
+    numbers.max().unwrap_or(0)
+}
+
+fn backup_path(path: &Path, number: u32) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".back");
+    if number > 1 {
+        name.push(format!(".{number}"));
+    }
+    name.into()
+}
+
+/// The newest existing backup of `path`.
+pub fn newest_backup(path: &Path) -> Option<PathBuf> {
+    match newest_number(path) {
+        0 => None,
+        n => Some(backup_path(path, n)),
+    }
+}
+
+/// A free name for the next backup, after all existing ones.
+pub fn next_backup(path: &Path) -> PathBuf {
+    let mut number = newest_number(path) + 1;
+    while exists(&backup_path(path, number)) {
+        number += 1;
+    }
+    backup_path(path, number)
+}
+
+// ----------------------------------------------------------------- changing
+
+/// What has to be taken back if a later step fails.
+#[derive(Default)]
+pub struct Undo {
+    /// (now here, was here)
+    pub moved: Option<(PathBuf, PathBuf)>,
+    /// (source, link) to be linked again
+    pub unlinked: Option<(PathBuf, PathBuf)>,
+    /// Our own copies inside the dotfiles folder.
+    pub copied: Vec<PathBuf>,
+}
+
+impl Undo {
+    pub fn run(&mut self) -> Result<(), String> {
+        if let Some((now, was)) = &self.moved {
+            move_to_free(now, was)?;
+            self.moved = None;
+        }
+        if let Some((source, link)) = &self.unlinked {
+            make_link(source, link)?;
+            self.unlinked = None;
+        }
+        // Only after the original is back in its place.
+        while let Some(copy) = self.copied.pop() {
+            remove(&copy)?;
+            // Drop the folders that are empty now; stops at the first that is not.
+            let mut dir = copy.parent();
+            while let Some(d) = dir {
+                if fs::remove_dir(d).is_err() {
+                    break;
+                }
+                dir = d.parent();
+            }
+        }
+        Ok(())
+    }
+}
+
+fn remove(path: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| at(path, e))?;
+    if meta.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+    .map_err(|e| at(path, e))
+}
+
+/// Rename, but never over something.
+pub fn move_to_free(from: &Path, to: &Path) -> Result<(), String> {
+    if exists(to) {
+        return Err(format!("{} already exists", show(to)));
+    }
+    fs::rename(from, to).map_err(|e| at(from, e))
+}
+
+/// Remove a link, and only a link.
+pub fn remove_link(path: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| at(path, e))?;
+    if !meta.is_symlink() {
+        return Err(format!("{} is not a link", show(path)));
+    }
+    fs::remove_file(path).map_err(|e| at(path, e))
+}
+
+/// Create a link. The system refuses if the name is taken.
+pub fn make_link(source: &Path, link: &Path) -> Result<(), String> {
+    std::os::unix::fs::symlink(source, link).map_err(|e| at(link, e))
+}
+
+/// Put a link at `link`. What is there now goes to `aside` first.
+pub fn place(
+    source: &Path,
+    link: &Path,
+    aside: Option<&Path>,
+    undo: &mut Undo,
+    make: &dyn Fn(&Path, &Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let dir = link.parent().ok_or("no parent folder")?;
+    if !exists(dir) {
+        // ssh and gpg want their folders closed to others.
+        let secret = dir.ends_with(".ssh") || dir.ends_with(".gnupg");
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(if secret { 0o700 } else { 0o777 })
+            .create(dir)
+            .map_err(|e| at(dir, e))?;
+    }
+    if let Some(aside) = aside {
+        // Try a link next to it first: no rights or no space shows up here,
+        // while nothing has been touched yet.
+        let probe = dir.join(format!(".moy-probe-{}", std::process::id()));
+        make(source, &probe)?;
+        fs::remove_file(&probe).map_err(|e| at(&probe, e))?;
+
+        move_to_free(link, aside)?;
+        undo.moved = Some((aside.to_path_buf(), link.to_path_buf()));
+    }
+    make(source, link)
+}
+
+/// Replace something by a link to an identical copy. Returns the backup if it
+/// had to be kept because the content changed in the meantime.
+pub fn replace_same(
+    source: &Path,
+    link: &Path,
+    undo: &mut Undo,
+) -> Result<Option<PathBuf>, String> {
+    let aside = next_backup(link);
+    place(source, link, Some(&aside), undo, &make_link)?;
+    // The link is in place: from here on nothing needs to be taken back.
+    undo.moved = None;
+    undo.copied.clear();
+    if same(source, &aside).unwrap_or(false) && remove(&aside).is_ok() {
+        return Ok(None);
+    }
+    Ok(Some(aside))
+}
+
+/// Copy a file or folder to a free name. Rights are kept.
+pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    if exists(to) {
+        return Err(format!("{} already exists", show(to)));
+    }
+    let meta = fs::symlink_metadata(from).map_err(|e| at(from, e))?;
+    if meta.is_dir() {
+        fs::create_dir(to).map_err(|e| at(to, e))?;
+        for (name, path) in entries(from)? {
+            copy(&path, &to.join(name))?;
+        }
+        let rights = fs::Permissions::from_mode(meta.mode() & 0o7777);
+        fs::set_permissions(to, rights).map_err(|e| at(to, e))
+    } else if meta.is_file() {
+        fs::copy(from, to).map(|_| ()).map_err(|e| at(from, e))
+    } else {
+        Err(format!("{} is not a file or folder", show(from)))
+    }
+}
+
+/// Copy into the package, and remember it for undo.
+pub fn copy_in(from: &Path, to: &Path, undo: &mut Undo) -> Result<(), String> {
+    if exists(to) {
+        return Err(format!("{} already exists", show(to)));
+    }
+    let dir = to.parent().ok_or("no parent folder")?;
+    fs::create_dir_all(dir).map_err(|e| at(dir, e))?;
+    let done = copy(from, to);
+    if exists(to) {
+        undo.copied.push(to.to_path_buf());
+    }
+    done
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("moy-unit-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn failure_after_the_move_can_be_undone() {
+        let dir = temp("undo");
+        let (source, link) = (dir.join("source"), dir.join("file"));
+        fs::write(&source, "new").unwrap();
+        fs::write(&link, "old").unwrap();
+        let aside = next_backup(&link);
+
+        // The probe works, the real link does not.
+        let calls = Cell::new(0);
+        let make = |s: &Path, l: &Path| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                return Err("disk on fire".to_string());
+            }
+            make_link(s, l)
+        };
+        let mut undo = Undo::default();
+        assert!(place(&source, &link, Some(&aside), &mut undo, &make).is_err());
+        assert!(!exists(&link));
+        assert_eq!(fs::read_to_string(&aside).unwrap(), "old");
+
+        undo.run().unwrap();
+        assert_eq!(fs::read_to_string(&link).unwrap(), "old");
+        assert!(!exists(&aside));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failure_before_the_move_touches_nothing() {
+        let dir = temp("probe");
+        let link = dir.join("file");
+        fs::write(&link, "old").unwrap();
+        let mut undo = Undo::default();
+        let make = |_: &Path, _: &Path| Err("no rights".to_string());
+        let aside = next_backup(&link);
+        assert!(place(&dir.join("s"), &link, Some(&aside), &mut undo, &make).is_err());
+        assert_eq!(fs::read_to_string(&link).unwrap(), "old");
+        assert!(undo.moved.is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn backups_are_counted_from_the_newest() {
+        let dir = temp("backups");
+        let file = dir.join(".zshrc");
+        assert_eq!(newest_backup(&file), None);
+        assert_eq!(next_backup(&file), dir.join(".zshrc.back"));
+        for name in [
+            ".zshrc.back",
+            ".zshrc.back.3",
+            ".zshrc.back.old",
+            ".zshrc.backup",
+        ] {
+            fs::write(dir.join(name), "").unwrap();
+        }
+        assert_eq!(newest_backup(&file), Some(dir.join(".zshrc.back.3")));
+        assert_eq!(next_backup(&file), dir.join(".zshrc.back.4"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn same_looks_at_content_and_not_at_dates() {
+        let dir = temp("same");
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        fs::write(&a, "x").unwrap();
+        fs::write(&b, "x").unwrap();
+        assert!(same(&a, &b).unwrap());
+        fs::write(&b, "y").unwrap();
+        assert!(!same(&a, &b).unwrap());
+        fs::write(&b, "xx").unwrap();
+        assert!(!same(&a, &b).unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

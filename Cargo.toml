@@ -1,0 +1,11 @@
+[package]
+name = "moy"
+version = "0.1.0"
+edition = "2021"
+description = "A small dotfiles manager: attach, detach, status, config."
+readme = "README.md"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

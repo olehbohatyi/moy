@@ -5,6 +5,7 @@
 | Status | v0.1.0 implemented, not released |
 | Date | 2026-12-24 |
 | Owner | Oleh Bohatyi |
+| License | MIT |
 | Replaces | PRD `dots`, draft v0.1 |
 
 ## 1. Summary
@@ -25,11 +26,11 @@ Existing dotfile managers either do too much (templates, encryption, git branche
 
 ## 4. Not in scope
 
-Git commands, templates, encryption, profiles, `.gitignore` handling, installing programs, Windows.
+Git commands, templates, encryption, profiles, `.gitignore` handling, installing programs, Windows. Linux and Apple Silicon are not in scope for now.
 
 ## 5. Language
 
-All output is in small letters, except names of the user's files.
+All output is in small letters, except names of the user's files. Paths in the home folder start with `~`, in error messages too.
 
 | Where | Length | Words |
 |---|---|---|
@@ -238,10 +239,12 @@ Skipped packages are not attached and not shown, unless they are attached alread
 ## 9. Technical
 
 - Rust, edition 2021, no third-party crates.
-- `main.rs` arguments, `commands.rs` the commands, `repo.rs` folder, packages and states, `files.rs` changes on disk, `config.rs` `moy.toml`, `ui.rs` output and questions.
-- Unit tests next to the code. `tests/cli.rs` runs the real binary in a temporary home folder.
-- The code supports macOS and Linux; tests run on both.
-- The release has one binary: macOS on Intel, built for 10.12 and later.
+- `main.rs` arguments, `cmds.rs` the commands, `repo.rs` folder, packages and states, `disk.rs` changes on disk, `cnfg.rs` `moy.toml`, `term.rs` output and questions. File names have four letters.
+- Unit tests next to the code. `tests/runs.rs` runs the real binary in a temporary home folder.
+- Only macOS on Intel is supported, built for 10.12 and later. CI, tests and the release use only this system, like `boy`.
+- The Linux parts of the code stay, but are not tested or released for now.
+- Releases are on GitHub only, not on crates.io.
+- The license is MIT, like `boy`.
 - The version is set only in `Cargo.toml`. A release fails if the tag does not match it.
 
 ## 10. Known limits
@@ -258,55 +261,54 @@ Skipped packages are not attached and not shown, unless they are attached alread
 3. After `back`, then `moy d` and `undo`, the original files are in place.
 4. A dry run leaves the disk untouched.
 
-## 12. Work plan
+## 12. Workflow
 
-One milestone per heading, one issue per row.
+1. One issue in Linear, one git worktree, one branch, one pull request.
+2. A pull request needs green CI: format, clippy and tests on macOS Intel.
+3. Claude reviews every pull request on its own. It only comments and never blocks a merge.
+4. The owner reads the review and decides. After green, the pull request is squash-merged into `main`.
+5. The commit is one line in the Conventional Commits format, without a co-author.
+6. Manual tasks have an issue, but no pull request. A bug found there gets its own issue and pull request.
 
-### M1 Core (code in this archive)
+## 13. Roadmap
 
-| Task | Done when | Status |
-|---|---|---|
-| Packages and links | 7.1, 7.2 | done |
-| First run and config | 7.3, 7.4 | done |
-| Attach, detach, status | 8.1, 8.2, 8.4 | done |
-| Move in | 8.3 | done |
-| Dry run | 8.5 | done |
-| Answers, backups, failures | 8.6, 8.7, 8.8 | done |
-| Settings | 8.10 | done |
+One milestone per heading, one issue per row, in this order.
+
+### M1 Core
+
+| # | Task | Done when | How |
+|---|---|---|---|
+| 1 | Import the code | The code is on `main`, failure messages show `~`, CI is green on macOS Intel | pull request |
 
 ### M2 Repository
 
-| Task | Done when |
-|---|---|
-| Create the GitHub repository | Code is on `main` |
-| Choose a license | `LICENSE` exists and `Cargo.toml` names it |
-| Get CI green | Tests pass on Ubuntu and macOS |
+| # | Task | Done when | How |
+|---|---|---|---|
+| 2 | Add the MIT license | `LICENSE` exists and `Cargo.toml` names it | pull request |
+| 3 | Add Claude review | A new pull request gets a review without asking | pull request, the owner adds the secret |
+| 4 | Protect `main` | Changes come only by pull request with green CI | settings on GitHub |
 
 ### M3 Real use
 
-| Task | Done when |
-|---|---|
-| Move own dotfiles to the layout in 7.1 | `moy s` shows every package |
-| Use on the Intel Mac | Attach, conflict, take and detach tried by hand |
-| Set up a clean computer | Criterion 1 holds |
+| # | Task | Done when | How |
+|---|---|---|---|
+| 5 | Move own dotfiles to the layout in 7.1 | `moy s` shows every package | manual |
+| 6 | Use on the Intel Mac | Attach, conflict, take and detach tried by hand | manual |
+| 7 | Set up a clean computer | Criterion 1 in section 11 holds | manual |
 
 ### M4 Release
 
-| Task | Done when |
-|---|---|
-| Match the archive name with what `boy` expects | `boy` finds `moy-x86_64-apple-darwin.tar.gz` |
-| Tag `v0.1.0` | The release has the archive and `SHA256SUMS` |
-| Install through `boy` | `boy i moy` works on the Intel Mac |
+| # | Task | Done when | How |
+|---|---|---|---|
+| 8 | Match the archive name with what `boy` expects | `boy` finds the archive of the release | pull request, if needed |
+| 9 | Release `v0.1.0` | The release has the archive and `SHA256SUMS` | tag |
+| 10 | Install through `boy` | `boy i moy` works on the Intel Mac | in `boy`, if needed |
 
 ### Later, if needed
 
 | Idea | Note |
 |---|---|
 | Switch to another folder with `moy c [path]` | Today: `moy d`, then `moy c [path]` |
-| Binaries for Linux and Apple Silicon | Turn the release job into a matrix |
+| Binaries for Linux and Apple Silicon | Turn the CI and release jobs into a matrix |
 | Find dead links left by deleted files | Only if it happens in real use |
-
-## 13. Open questions
-
-1. License.
-2. Publish on crates.io, or GitHub Releases only? The name `moy` looked free on 2026-12-24, which needs a second check.
+| Publish on crates.io | GitHub Releases is enough for now |
