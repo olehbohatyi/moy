@@ -255,6 +255,76 @@ impl Repo {
         Package { links, ..package }
     }
 
+    /// Folders in the home folder where this package has files, without those of
+    /// many programs and without links.
+    fn folders(&self, ui: &Ui, links: &[&Link]) -> Vec<PathBuf> {
+        let mut all: Vec<PathBuf> = Vec::new();
+        for rel in links.iter().flat_map(|l| folders_above(&l.rel)) {
+            let real = ui.home.join(&rel).canonicalize();
+            if is_shared(&rel) || all.contains(&rel) || real.ok() != Some(ui.real_home().join(&rel))
+            {
+                continue;
+            }
+            all.push(rel);
+        }
+        all
+    }
+
+    /// Folders around these links that have something new, with the number of
+    /// files and of folders directly in them. Only for a notice, so what
+    /// cannot be read or asked is left out.
+    pub fn news(&self, ui: &Ui, shown: &[(&Package, Vec<&Link>)]) -> Vec<(PathBuf, usize, usize)> {
+        let packages: Vec<PathBuf> = disk::entries(&self.root)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(_, path)| path)
+            .collect();
+        // (folder, path in the package, is it a folder)
+        let mut found: Vec<(PathBuf, PathBuf, bool)> = Vec::new();
+        let mut seen: Vec<PathBuf> = Vec::new();
+        for (package, links) in shown {
+            for folder in self.folders(ui, links) {
+                if seen.contains(&folder) {
+                    continue;
+                }
+                seen.push(folder.clone());
+                for (name, path) in disk::entries(&ui.home.join(&folder)).unwrap_or_default() {
+                    let rel = folder.join(&name);
+                    let Ok(meta) = fs::symlink_metadata(&path) else {
+                        continue;
+                    };
+                    let dir = meta.is_dir();
+                    if name == ".DS_Store"
+                        || name == ".git"
+                        || disk::is_backup(&name.to_string_lossy())
+                        || !(dir || meta.is_file())
+                        || (dir && disk::entries(&path).is_ok_and(|e| e.is_empty()))
+                        || (!dir && disk::is_private(&rel, &path))
+                        || packages.iter().any(|p| disk::exists(&p.join(&rel)))
+                    {
+                        continue;
+                    }
+                    // With a slash at the end git knows that it is a folder.
+                    let rel = if dir { rel.join("") } else { rel };
+                    found.push((folder.clone(), Path::new(&package.name).join(rel), dir));
+                }
+            }
+        }
+        let names: Vec<PathBuf> = found.iter().map(|(_, name, _)| name.clone()).collect();
+        let ignored = self.ignored(&names).unwrap_or_default();
+        found.retain(|(_, name, _)| !ignored.contains(name));
+        seen.into_iter()
+            .filter_map(|folder| {
+                let count = |dirs| {
+                    let all = found.iter().filter(|(f, _, d)| *f == folder && *d == dirs);
+                    all.count()
+                };
+                let (files, dirs) = (count(false), count(true));
+                (files + dirs > 0).then_some((folder, files, dirs))
+            })
+            .collect()
+    }
+
     /// Which of these files, below the dotfiles folder, does git ignore? Git
     /// knows its own rules best. Without a git repository it is none.
     pub fn ignored(&self, files: &[PathBuf]) -> Result<Vec<PathBuf>, String> {

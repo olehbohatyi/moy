@@ -467,7 +467,7 @@ fn never_works_through_a_link_into_the_dotfiles() {
     symlink(".dotfiles/nvim/.local", home.at(".local")).unwrap();
     has(
         &home.moy("s"),
-        "nvim detached ~/.local/share/nvim/x (all of ~/.local is one link)",
+        "nvim detached ~/.local (old folder link, 1 file)",
     );
     home.all("b\nb\nb\nb\n");
     home.answer("d nvim", "u\nu\n");
@@ -520,10 +520,16 @@ fn takes_a_file_and_a_folder() {
     let meta = fs::metadata(home.at(".dotfiles/zsh/.zshrc")).unwrap();
     assert_eq!(meta.permissions().mode() & 0o777, 0o600);
 
-    // A path relative to the current folder works too.
+    // A path relative to the current folder works too. One level only: a
+    // folder inside has to be named.
     let ran = home.answer("a nvim .config/nvim", "o\n");
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    has(&ran, "skip lua/ (1 file)");
+    has(&ran, "name one: moy a nvim ~/.config/nvim/lua");
+    assert!(!home.exists(".dotfiles/nvim"));
+    let ran = home.answer("a nvim .config/nvim/lua/", "o\n");
     assert_eq!(ran.code, 0, "{}", ran.out);
-    has(&ran, "~/.config/nvim here lua/a.lua take 1 file into ~/.dotfiles/nvim/.config/nvim? [o] okay [s] skip");
+    has(&ran, "~/.config/nvim/lua here a.lua take 1 file into ~/.dotfiles/nvim/.config/nvim/lua? [o] okay [s] skip");
     assert!(home.is_link(".config/nvim/lua/a.lua") && !home.is_link(".config/nvim"));
     assert_eq!(home.read(".dotfiles/nvim/.config/nvim/lua/a.lua"), "a");
     assert_eq!(home.moy("a nvim ~/.config/nvim").code, 0);
@@ -614,7 +620,7 @@ fn takes_a_folder_without_what_must_stay() {
         assert_eq!(home.snapshot(), before);
     }
     let ran = home.moy("a amm ~/.ammonite --dry-run");
-    has(&ran, "amm attach ~/.ammonite/b.sc stay .git (git data) link (link) cache/deep/x (git ignores it) rt.jar (git ignores it) nothing changed yet");
+    has(&ran, "amm attach ~/.ammonite/b.sc stay .git (git data) link (link) rt.jar (git ignores it) cache/ (git ignores it) nothing changed yet");
     assert_eq!(home.snapshot(), before);
 
     let ran = home.answer("a amm ~/.ammonite", "o\n");
@@ -630,6 +636,34 @@ fn takes_a_folder_without_what_must_stay() {
             "{path}"
         );
     }
+}
+
+#[test]
+fn takes_one_level_of_a_folder() {
+    let home = Home::with(&[("abc/.abc/config", "c"), ("abc/.abc/themes/dark", "d")]);
+    home.all("");
+    home.write(".abc/new", "n");
+    home.write(".abc/themes/light", "l");
+    for i in 0..30 {
+        home.write(&format!(".abc/cache/deep/{i}"), "junk");
+    }
+    let ran = home.answer("a abc ~/.abc", "o\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(
+        &ran,
+        "~/.abc here new skip cache/ (30 files) themes/ (1 file) take 1 file into ~/.dotfiles/abc/.abc?",
+    );
+    assert!(home.is_link(".abc/new") && !home.is_link(".abc/themes/light"));
+    assert!(!home.exists(".dotfiles/abc/.abc/cache"));
+
+    // Nothing new directly in it: nothing to ask, but the folders are named.
+    let ran = home.moy("a abc ~/.abc");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "skip cache/ (30 files) themes/ (1 file)");
+    assert!(!ran.out.contains("take"), "{}", ran.out);
+
+    assert_eq!(home.answer("a abc ~/.abc/themes", "o\n").code, 0);
+    assert!(home.is_link(".abc/themes/light"));
 }
 
 #[test]
@@ -679,10 +713,7 @@ fn a_folder_link_becomes_a_folder() {
     has(&home.moy(""), "folder: ~/.dotfiles");
     let ran = home.moy("s");
     assert_eq!(ran.code, 0, "{}", ran.out);
-    has(
-        &ran,
-        "amm detached ~/.ammonite/a.sc (all of ~/.ammonite is one link)",
-    );
+    has(&ran, "amm detached ~/.ammonite (old folder link, 1 file)");
     has(
         &home.moy("a --dry-run"),
         "nvim attach ~/.config/nvim/lua/a.lua",
@@ -809,8 +840,11 @@ fn private_keys_stay_wherever_their_folder_is() {
     assert_eq!(home.snapshot(), before, "{}", ran.out);
     has(&ran, "stay one (private)");
 
+    // Only counted from above, and still private from inside.
     let ran = home.answer("a x ~/vault", "o\n");
-    has(&ran, "stay gpg/keys/one (private) ssh/id_rsa (private)");
+    has(&ran, "skip gpg/ (1 file) ssh/ (2 files)");
+    let ran = home.answer("a x ~/vault/ssh", "o\n");
+    has(&ran, "here config stay id_rsa (private)");
     assert!(home.is_link("vault/ssh/config"));
     assert_eq!(home.read("vault/ssh/id_rsa"), "key");
     assert!(!home.is_link("vault/ssh/id_rsa") && !home.is_link("vault/gpg/keys/one"));
@@ -960,6 +994,79 @@ fn status_rows_and_filter() {
     has(&home.moy("s gitconf"), "git conflict");
     assert_eq!(home.moy("s nothing").code, 1);
     assert_eq!(home.snapshot(), before);
+}
+
+#[test]
+fn status_tells_what_is_new() {
+    let home = Home::with(&[
+        ("abc/.abc/config", "c"),
+        ("abc/.abc/themes/dark", "d"),
+        ("app/.config/app/one", "1"),
+        ("two/.config/app/two", "2"),
+        ("zsh/.zshrc", "z"),
+    ]);
+    home.write(".zshrc", "old");
+    home.all("b\n");
+    let quiet = |ran: &Ran| assert!(!ran.out.contains("found new"), "{}", ran.out);
+
+    // Not in home, not in ~/.config, no backups, no empty folders, no links.
+    home.write(".other", "o");
+    home.write(".config/other/x", "o");
+    home.write(".abc/config.back", "b");
+    fs::create_dir(home.at(".abc/empty")).unwrap();
+    symlink("/tmp", home.at(".abc/link")).unwrap();
+    quiet(&home.moy("s"));
+
+    home.write(".abc/new", "n");
+    home.write(".abc/themes/light", "l");
+    home.write(".abc/themes/blue", "b");
+    home.write(".abc/cache/junk", "j");
+    home.write(".config/app/more/x", "x");
+    let before = home.snapshot();
+    let ran = home.moy("s");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    let end = "\n\nfound new in ~/.abc: 1 file, 1 folder\n\
+               found new in ~/.abc/themes: 2 files\n\
+               found new in ~/.config/app: 1 folder\n";
+    assert!(ran.out.ends_with(end), "{}", ran.out);
+    has(&home.moy("s abc"), "found new in ~/.abc: 1 file, 1 folder");
+    assert!(!home.moy("s abc").out.contains("app"));
+    quiet(&home.moy("s zsh"));
+    quiet(&home.moy("a"));
+    quiet(&home.moy("a abc"));
+    assert_eq!(home.snapshot(), before);
+
+    // What git ignores is no news.
+    let done = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(home.at(".dotfiles"))
+        .status()
+        .unwrap();
+    assert!(done.success());
+    home.write(".dotfiles/.gitignore", "cache/\n/abc/.abc/new\n");
+    let ran = home.moy("s");
+    assert!(!ran.out.contains("in ~/.abc:"), "{}", ran.out);
+    has(&ran, "found new in ~/.abc/themes: 2 files");
+}
+
+#[test]
+fn the_first_column_fits_what_is_shown() {
+    let home = Home::with(&[("abc/.abc", "a"), ("starship/.starship", "s")]);
+    assert_eq!(home.moy("s abc").out, "abc   detached   ~/.abc\n");
+    has(&home.moy("s"), "abc detached ~/.abc");
+    assert!(home
+        .moy("s")
+        .out
+        .starts_with("abc        detached   ~/.abc\n"));
+    home.moy("a starship");
+    let ran = home.moy("a --dry-run");
+    assert!(
+        ran.out.starts_with("abc   attach   ~/.abc\n"),
+        "{}",
+        ran.out
+    );
+    let ran = home.moy("d --dry-run");
+    assert!(ran.out.starts_with("starship   detach"), "{}", ran.out);
 }
 
 #[test]
