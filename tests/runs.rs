@@ -1095,6 +1095,35 @@ fn a_folder_with_nothing_to_take_is_no_news() {
 }
 
 #[test]
+fn a_file_that_git_takes_back_is_news() {
+    let home = Home::with(&[("abc/.abc/config", "c")]);
+    home.all("");
+    home.write(".abc/sub/a.log", "a");
+    home.write(".abc/sub/b.toml", "b");
+    for rules in [
+        "*\n!*/\n!*.toml\n",
+        "/abc/.abc/sub/*\n!/abc/.abc/sub/b.toml\n",
+    ] {
+        ignore(&home, rules);
+        has(&home.moy("a abc ~/.abc --dry-run"), "skip sub/ (1 file)");
+        has(&home.moy("s"), "found new in ~/.abc: 1 folder");
+    }
+    ignore(&home, "sub/\n");
+    let ran = home.moy("s");
+    assert!(!ran.out.contains("found new"), "{}", ran.out);
+}
+
+#[test]
+fn a_backup_folder_is_no_news() {
+    let home = Home::with(&[("abc/.abc/config", "c")]);
+    home.all("");
+    home.write(".abc/themes.back/dark", "d");
+    home.write(".abc/plug/old.back.2/x", "x");
+    let ran = home.moy("s");
+    assert!(!ran.out.contains("found new"), "{}", ran.out);
+}
+
+#[test]
 fn ignore_rules_of_all_packages_in_a_folder_count() {
     let home = Home::with(&[("app/.config/app/one", "1"), ("two/.config/app/two", "2")]);
     home.all("");

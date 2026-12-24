@@ -286,8 +286,9 @@ impl Repo {
             all.any(|p| disk::exists(&self.root.join(p).join(rel)))
         };
         let good = |rel: &Path, path: &Path| {
-            let name = rel.file_name().unwrap_or_default();
-            !disk::is_backup(&name.to_string_lossy()) && !disk::is_private(rel, path)
+            let mut parts = rel.iter();
+            !parts.any(|part| disk::is_backup(&part.to_string_lossy()))
+                && !disk::is_private(rel, path)
         };
         let below = |dir: &Path, limit| {
             let mut files = Vec::new();
@@ -320,17 +321,13 @@ impl Repo {
                     .collect();
                 let mut ask = files.clone();
                 ask.extend(dirs.iter().map(|(_, first)| first.clone()));
-                // With a slash at the end git knows that it is a folder.
-                ask.extend(dirs.iter().map(|(dir, _)| dir.join("")));
                 let ignored = self.ignored_by(&owners, &ask);
                 files.retain(|f| !ignored.contains(f));
                 dirs.retain(|(dir, first)| {
                     if !ignored.contains(first) {
                         return true;
                     }
-                    if ignored.contains(dir) {
-                        return false;
-                    }
+                    // Only the files decide: a rule can take one of them back.
                     let all = below(dir, usize::MAX);
                     let ignored = self.ignored_by(&owners, &all);
                     all.iter().any(|f| !ignored.contains(f))
