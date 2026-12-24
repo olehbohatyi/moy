@@ -594,13 +594,7 @@ fn takes_a_folder_without_what_must_stay() {
     let prepare = || {
         let home = Home::with(&[("amm/.ammonite/a.sc", "a")]);
         home.all("");
-        let done = Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(home.at(".dotfiles"))
-            .status()
-            .unwrap();
-        assert!(done.success());
-        home.write(".dotfiles/.gitignore", "cache/\n*.jar\n");
+        ignore(&home, "amm/.ammonite", "cache/\n*.jar\n");
         home.write(".ammonite/b.sc", "b");
         home.write(".ammonite/rt.jar", "junk");
         home.write(".ammonite/cache/deep/x", "junk");
@@ -618,7 +612,7 @@ fn takes_a_folder_without_what_must_stay() {
         assert_eq!(home.snapshot(), before);
     }
     let ran = home.moy("a amm ~/.ammonite --dry-run");
-    has(&ran, "amm attach ~/.ammonite/b.sc stay .git (git data) link (link) rt.jar (git ignores it) cache/ (git ignores it) nothing changed yet");
+    has(&ran, "amm attach ~/.ammonite/b.sc stay .git (git data) link (link) rt.jar (in .moyignore) cache/ (in .moyignore) nothing changed yet");
     assert_eq!(home.snapshot(), before);
 
     let ran = home.answer("a amm ~/.ammonite", "o\n");
@@ -685,10 +679,136 @@ fn what_is_secret_is_up_to_the_user() {
 }
 
 #[test]
-fn an_ignored_file_in_a_package_gets_its_link() {
-    let home = Home::with(&[("zsh/.secrets", "s"), (".gitignore", ".secrets\n")]);
+fn gitignore_is_for_git_and_no_config() {
+    let home = Home::with(&[
+        ("zsh/.secrets", "s"),
+        ("zsh/.config/zsh/.gitignore", "*\n"),
+        ("zsh/.config/zsh/one", "1"),
+        (".gitignore", "*\n"),
+    ]);
+    let done = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(home.at(".dotfiles"))
+        .status()
+        .unwrap();
+    assert!(done.success());
+    // Neither one in the home folder.
+    home.write(".gitignore", "*\n");
     assert_eq!(home.all("").code, 0);
-    assert!(home.is_link(".secrets"));
+    assert!(home.is_link(".secrets") && home.is_link(".config/zsh/one"));
+    assert!(!home.exists(".config/zsh/.gitignore"));
+    home.write(".config/zsh/two", "2");
+    let ran = home.moy("s");
+    assert!(!ran.out.contains("gitignore"), "{}", ran.out);
+    has(&ran, "found new in ~/.config/zsh: 1 file");
+    let before = home.snapshot();
+    home.write(".config/zsh/.moyignore", "x");
+    for file in [".gitignore", ".config/zsh/.moyignore"] {
+        let ran = home.moy(&format!("a zsh ~/{file}"));
+        assert_eq!(ran.code, 1, "{}", ran.out);
+        has(&ran, "is not a config");
+    }
+    fs::remove_file(home.at(".config/zsh/.moyignore")).unwrap();
+    assert_eq!(home.snapshot(), before);
+}
+
+#[test]
+fn moy_leaves_alone_what_is_in_moyignore() {
+    // The dotfiles folder is no git repository here.
+    let home = Home::with(&[
+        ("amm/.ammonite/a.sc", "a"),
+        ("amm/.ammonite/b.sc", "b"),
+        ("amm/.ammonite/sub/c.sc", "c"),
+        (
+            "amm/.ammonite/.moyignore",
+            "# mine\nb.sc\nSub/\nhistory\n*.jar\n",
+        ),
+    ]);
+    home.write(".ammonite/history", "h");
+    home.write(".ammonite/rt.jar", "j");
+    home.write(".ammonite/b.sc", "not the same");
+    let before = home.snapshot();
+    let ran = home.moy("a --dry-run");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(home.snapshot(), before);
+    for args in ["a", "a amm"] {
+        let ran = home.answer(args, "o\n");
+        assert_eq!(ran.code, 0, "{args}: {}", ran.out);
+        assert!(home.is_link(".ammonite/a.sc"));
+        assert_eq!(home.read(".ammonite/b.sc"), "not the same");
+        assert!(!home.exists(".ammonite/sub") && !home.exists(".ammonite/.moyignore"));
+    }
+    let ran = home.moy("s amm");
+    assert_eq!(ran.out, "amm   attached   ~/.ammonite/a.sc\n");
+    for path in ["b.sc", "rt.jar", "sub"] {
+        let ran = home.answer(&format!("a amm ~/.ammonite/{path}"), "o\n");
+        assert_eq!(ran.code, 1, "{path}: {}", ran.out);
+        has(&ran, "is in .moyignore of amm");
+    }
+    has(&home.moy("a amm ~/.ammonite"), "attached ~/.ammonite/a.sc");
+    assert_eq!(home.moy("d amm").code, 0);
+    assert_eq!(home.read(".ammonite/b.sc"), "not the same");
+}
+
+#[test]
+fn rules_count_for_everything_below_and_the_nearest_wins() {
+    let home = Home::with(&[
+        ("x/.x/one.log", "1"),
+        ("x/.x/keep/two.log", "2"),
+        ("x/.x/keep/no", "n"),
+        ("x/.x/:(top)a", "t"),
+        ("x/.x/:b.log", "b"),
+    ]);
+    ignore(&home, "x", "*.log\n");
+    ignore(&home, "x/.x/keep", "!*.log\nno\n");
+    home.all("");
+    assert!(!home.exists(".x/one.log") && home.is_link(".x/keep/two.log"));
+    assert!(!home.exists(".x/keep/no"));
+    assert!(home.is_link(".x/:(top)a") && !home.exists(".x/:b.log"));
+}
+
+#[test]
+fn a_new_rule_never_removes_a_link() {
+    let home = Home::with(&[("amm/.ammonite/a.sc", "a"), ("amm/.ammonite/b.sc", "b")]);
+    home.all("");
+    ignore(&home, "amm/.ammonite", "*\n");
+    home.moy("a");
+    has(&home.moy("s"), "amm attached ~/.ammonite/b.sc");
+    assert!(home.is_link(".ammonite/b.sc"));
+    // Detached, it stays detached.
+    assert_eq!(home.moy("d amm ~/.ammonite/b.sc").code, 0);
+    home.answer("a", "o\n");
+    home.moy("a amm");
+    assert!(!home.exists(".ammonite/b.sc") && home.is_link(".ammonite/a.sc"));
+    assert!(!home.moy("s").out.contains("b.sc"));
+    assert_eq!(home.read(".dotfiles/amm/.ammonite/b.sc"), "b");
+    // Detach takes the ones that are still there.
+    assert_eq!(home.moy("d amm").code, 0);
+    assert!(!home.exists(".ammonite"));
+}
+
+#[test]
+fn rules_cannot_hide_the_config_of_moy() {
+    let home = Home::with(&[("zsh/.zshrc", "z")]);
+    ignore(&home, "moy", "*\n");
+    home.answer("d", "o\n");
+    assert_eq!(home.moy("c ~/.dotfiles").code, 0);
+    assert!(home.is_link(".config/moy/moy.toml"));
+    has(&home.moy("s"), "moy attached ~/.config/moy/moy.toml");
+}
+
+#[test]
+fn an_old_folder_link_opens_without_what_is_ignored() {
+    let home = Home::with(&[("amm/.ammonite/a.sc", "a"), ("amm/.ammonite/history", "h")]);
+    ignore(&home, "amm/.ammonite", "history\n");
+    symlink(home.at(".dotfiles/amm/.ammonite"), home.at(".ammonite")).unwrap();
+    let ran = home.moy("d amm ~/.ammonite/a.sc");
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    has(&ran, "~/.ammonite is linked as a whole");
+    assert_eq!(home.answer("a", "o\n").code, 0);
+    assert!(!home.is_link(".ammonite") && home.is_link(".ammonite/a.sc"));
+    assert!(!home.exists(".ammonite/history") && !home.exists(".ammonite/.moyignore"));
+    assert_eq!(home.read(".dotfiles/amm/.ammonite/history"), "h");
 }
 
 // ------------------------------------------------- folders linked as a whole
@@ -1012,28 +1132,16 @@ fn status_tells_what_is_new() {
     quiet(&home.moy("a abc"));
     assert_eq!(home.snapshot(), before);
 
-    // What git ignores is no news.
-    let done = Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(home.at(".dotfiles"))
-        .status()
-        .unwrap();
-    assert!(done.success());
-    home.write(".dotfiles/.gitignore", "cache/\n/abc/.abc/new\n");
+    // What is in .moyignore is no news.
+    ignore(&home, "abc/.abc", "cache/\n/new\n");
     let ran = home.moy("s");
     assert!(!ran.out.contains("in ~/.abc:"), "{}", ran.out);
     has(&ran, "found new in ~/.abc/themes: 2 files");
 }
 
-/// Make the dotfiles folder a git repository that ignores this.
-fn ignore(home: &Home, rules: &str) {
-    let done = Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(home.at(".dotfiles"))
-        .status()
-        .unwrap();
-    assert!(done.success());
-    home.write(".dotfiles/.gitignore", rules);
+/// Write the rules for this folder of a package.
+fn ignore(home: &Home, folder: &str, rules: &str) {
+    home.write(&format!(".dotfiles/{folder}/.moyignore"), rules);
 }
 
 #[test]
@@ -1055,7 +1163,7 @@ fn news_only_next_to_files_of_the_package() {
 fn a_folder_with_nothing_to_take_is_no_news() {
     let home = Home::with(&[("abc/.abc/config", "c")]);
     home.all("");
-    ignore(&home, "*.log\n");
+    ignore(&home, "abc/.abc", "*.log\n");
     home.write(".abc/finder/.DS_Store", "f");
     home.write(".abc/logs/deep/a.log", "l");
     home.write(".abc/old/a.back", "b");
@@ -1064,26 +1172,23 @@ fn a_folder_with_nothing_to_take_is_no_news() {
     symlink("/tmp", home.at(".abc/links/tmp")).unwrap();
     let ran = home.moy("s");
     assert!(!ran.out.contains("found new"), "{}", ran.out);
-    // One good file is enough, also behind one that git ignores.
+    // One good file is enough, also behind an ignored one.
     home.write(".abc/logs/deep/b", "b");
     has(&home.moy("s"), "found new in ~/.abc: 1 folder");
 }
 
 #[test]
-fn a_file_that_git_takes_back_is_news() {
+fn a_file_that_a_rule_takes_back_is_news() {
     let home = Home::with(&[("abc/.abc/config", "c")]);
     home.all("");
     home.write(".abc/sub/a.log", "a");
     home.write(".abc/sub/b.toml", "b");
-    for rules in [
-        "*\n!*/\n!*.toml\n",
-        "/abc/.abc/sub/*\n!/abc/.abc/sub/b.toml\n",
-    ] {
-        ignore(&home, rules);
+    for rules in ["*\n!*/\n!*.toml\n", "/sub/*\n!/sub/b.toml\n"] {
+        ignore(&home, "abc/.abc", rules);
         has(&home.moy("a abc ~/.abc --dry-run"), "skip sub/ (1 file)");
         has(&home.moy("s"), "found new in ~/.abc: 1 folder");
     }
-    ignore(&home, "sub/\n");
+    ignore(&home, "abc/.abc", "sub/\n");
     let ran = home.moy("s");
     assert!(!ran.out.contains("found new"), "{}", ran.out);
 }
@@ -1102,13 +1207,57 @@ fn a_backup_folder_is_no_news() {
 fn ignore_rules_of_all_packages_in_a_folder_count() {
     let home = Home::with(&[("app/.config/app/one", "1"), ("two/.config/app/two", "2")]);
     home.all("");
-    ignore(&home, "/two/.config/app/junk\n/two/.config/app/cache/\n");
+    ignore(&home, "two/.config/app", "/junk\n/cache/\n");
     home.write(".config/app/junk", "j");
     home.write(".config/app/cache/x", "x");
     for command in ["s", "s app", "s two"] {
         let ran = home.moy(command);
         assert!(!ran.out.contains("found new"), "{command}: {}", ran.out);
     }
+}
+
+#[test]
+fn detaches_one_file() {
+    let home = Home::with(&[("zsh/.zshrc", "mine"), ("zsh/.config/zsh/one", "1")]);
+    home.write(".zshrc", "old");
+    home.write(".other", "o");
+    home.all("b\n");
+    let before = home.snapshot();
+    has(
+        &home.moy("d zsh ~/.config/zsh/one --dry-run"),
+        "zsh detach ~/.config/zsh/one nothing changed yet",
+    );
+    for (args, why) in [
+        ("d zsh ~/.other", "~/.other is not in the package zsh"),
+        ("d zsh ~", "is not in the package"),
+        ("d zsh /etc/hosts", "/etc/hosts is not in the package"),
+        (
+            "d zsh ~/.config/zsh",
+            "is a folder, name a file or the package: moy d zsh",
+        ),
+        ("d nope ~/.zshrc", "no package nope"),
+    ] {
+        let ran = home.moy(args);
+        assert_eq!(ran.code, 1, "{args}: {}", ran.out);
+        has(&ran, why);
+    }
+    assert_eq!(home.snapshot(), before);
+
+    let ran = home.moy("d zsh ~/.config/zsh/one");
+    assert_eq!(ran.out, "zsh   detached   ~/.config/zsh/one\n");
+    assert!(!home.exists(".config/zsh") && home.exists(".config"));
+    assert!(home.is_link(".zshrc"));
+    assert_eq!(home.read(".dotfiles/zsh/.config/zsh/one"), "1");
+    let ran = home.answer("d zsh ~/.zshrc", "u\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(home.read(".zshrc"), "old");
+    // Not a link of moy.
+    assert_eq!(home.moy("d zsh ~/.zshrc").code, 2);
+    assert_eq!(home.read(".zshrc"), "old");
+    has(
+        &home.moy("d moy ~/.config/moy/moy.toml"),
+        "moy will start anew",
+    );
 }
 
 #[test]

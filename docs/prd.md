@@ -20,7 +20,7 @@ Existing dotfile managers either do too much (templates, encryption, git branche
 
 1. **Keep it simple.** Four commands, one option.
 2. **Never lose a file.** Rename instead of delete, ask first, Enter is always the safe answer.
-3. **Know little about git.** `moy` works with a folder. How the folder got there is not its business. The only question it asks git is what to ignore: when a folder is moved in, and when status looks for something new.
+3. **Know little about git.** `moy` works with a folder. How the folder got there is not its business. It only lets git apply the rules in `.moyignore`, because the syntax is git's. `.gitignore` is not read.
 4. **No bookkeeping.** The folder structure and the links are the whole state.
 5. **Even words.** See section 5.
 
@@ -64,6 +64,7 @@ moy a / d --dry-run
 | `moy a [name] [path]` | move a config from the system into the package, and attach it. Only in the README, not in the help |
 | `moy d` | status, one question, then detach everything including moy |
 | `moy d [name]` | detach one package, without the general question |
+| `moy d [name] [path]` | detach one file. Only in the README, not in the help |
 | `moy s [name]` | status of all, or of what matches in package name or path |
 | `moy c [path]` | configure the folder, or show it |
 
@@ -90,8 +91,21 @@ Every folder in the root is a package, except names that start with a dot. Files
 - Every folder is shared: `moy` goes inside and never links the folder itself. Missing folders are created. What a program writes there stays out of the dotfiles folder.
 - There is no exception, not even for `moy` itself.
 - Some folders belong to many programs. They are not moved in as a whole, and stay when they are empty: `.config`, `.config/systemd`, `.config/systemd/user`, `.local`, `.local/bin`, `.local/lib`, `.local/share`, `.local/share/applications`, `.local/state`, `.ssh`, `.gnupg`, `Library`, and in it `Application Support`, `Fonts`, `LaunchAgents`, `Preferences`.
-- `.git` and `.DS_Store` in a package are ignored.
+- `.git`, `.DS_Store`, `.gitignore` and `.moyignore` in a package are never linked.
 - Links are absolute.
+
+`.moyignore` lists what `moy` leaves alone, in the syntax of `.gitignore`. It lies in a package and counts for its folder and everything below; the nearest one wins.
+
+| A file in `.moyignore` | `moy` |
+|---|---|
+| only in the system | status does not call it new, a folder is moved in without it |
+| in the package, not attached | no link, not in the status |
+| in the package, attached | shown and kept until it is detached: a new rule never removes a link |
+| named in `moy a [name] [path]` | refused |
+
+- An ignored folder is not read.
+- `moy.toml` itself cannot be ignored.
+- Git reads the rules in a temporary folder with nothing else in it. So no setting of git matters, and the dotfiles folder does not have to be a repository. Without a `.moyignore`, git is not needed.
 
 ### 7.3 First run
 
@@ -154,7 +168,7 @@ found new in ~/.abc: 1 file, 1 folder
 
 - It is only a notice: no question, the same exit code. `moy a` does not show it and never adds something new on its own.
 - `moy` looks in the folders where the packages shown have a file directly, and not in the folders above them. Not in the home folder, and not in the folders of many programs in 7.2.
-- Not counted: links, backups, what is in any package, what git ignores in any package with this folder, and a folder that has nothing else in it.
+- Not counted: links, backups, what is in any package, what is in `.moyignore` of any package with this folder, and a folder that has nothing else in it.
 
 ### 8.2 Attach
 
@@ -185,8 +199,7 @@ Identical means the same size, bytes and executable bits. Dates are ignored.
 
 - Only in the system: copy into the package, compare, replace the original by a link.
 - A folder: list what is new, ask `okay` or `skip`, then move file by file. The folder stays. Only files directly in it are taken; a folder inside is one line, `skip   cache/ (150 files)`, and is added by its own path. The question lists up to 20 names per word, a dry run lists all.
-- Not taken from a folder, shown as `stay`: links, a nested `.git`, and what git ignores in the dotfiles folder (`git check-ignore`).
-- `.gitignore` is read here and for the notice in 8.1. An ignored file that is in a package gets its link.
+- Not taken from a folder, shown as `stay`: links, a nested `.git`, `.gitignore`, and what is in `.moyignore`.
 - Only in the package: attach.
 - In both: the questions of 8.2.
 - Refused: paths outside home, the folders of many programs in 7.2, links.
@@ -203,6 +216,7 @@ moy will start anew
 ```
 
 - Only links that lead into the dotfiles folder are removed. Anything else is left alone.
+- `moy d [name] [path]` does the same for one file. The next `moy a` links it again, unless it is in `.moyignore`.
 - Folders that are empty afterwards are removed, except those of many programs in 7.2.
 - The files stay in the dotfiles folder. Unless `undo` brings back a backup, a program has no config until the next attach.
 - If a backup exists, `moy` asks `undo` or `skip`. `undo` brings back the newest one. This also works later, when the link is already gone.
@@ -266,7 +280,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 ## 9. Technical
 
 - Rust, edition 2021, no third-party crates.
-- `main.rs` arguments, `cmds.rs` the commands, `repo.rs` folder, packages and states, `disk.rs` changes on disk, `cnfg.rs` `moy.toml`, `term.rs` output and questions. File names have four letters.
+- `main.rs` arguments, `cmds.rs` the commands, `repo.rs` folder, packages and states, `disk.rs` changes on disk, `cnfg.rs` `moy.toml`, `rule.rs` `.moyignore`, `term.rs` output and questions. File names have four letters.
 - Unit tests next to the code. `tests/runs.rs` runs the real binary in a temporary home folder.
 - Only macOS on Intel is supported, built for 10.12 and later. CI, tests and the release use only this system, like `boy`.
 - The Linux parts of the code stay, but are not tested or released for now.
@@ -343,6 +357,7 @@ One milestone per heading, one issue per row, in this order.
 | 12 | Link only files, every folder is shared | New files in `~/.ammonite` stay out of the dotfiles folder, folder links of 0.1.0 are converted, the old way works with `MOY_LIST=1` | pull request |
 | 13 | Make status and moving a folder in easier to read | Old folder links are one line, a folder is taken one level deep, `moy s` tells what is new, the first column fits | pull request |
 | 14 | Remove the private key check | A key is a file like any other, `.ssh` and `.gnupg` stay shared folders | pull request |
+| 15 | Add `.moyignore` and detach a single file | What a program keeps next to the configs is left alone, `moy d [name] [path]` works | pull request |
 
 ### Later, if needed
 

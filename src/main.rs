@@ -7,6 +7,7 @@ mod cmds;
 mod cnfg;
 mod disk;
 mod repo;
+mod rule;
 mod term;
 
 use std::ffi::OsString;
@@ -81,9 +82,12 @@ fn run(args: Vec<OsString>) -> Result<Outcome, String> {
         ("a" | "attach", Some(name), None) => cmds::attach_one(&ui, &name),
         ("a" | "attach", None, _) => cmds::attach_all(&ui),
         ("d" | "detach", Some(name), None) => cmds::detach_one(&ui, &name),
+        ("d" | "detach", Some(name), Some(path)) => {
+            cmds::detach_file(&ui, &name, &PathBuf::from(path))
+        }
         ("d" | "detach", None, _) => cmds::detach_all(&ui),
         ("s" | "status", name, None) => cmds::status(&ui, name.as_deref()),
-        ("d" | "detach" | "s" | "status", _, _) => too_many(),
+        ("s" | "status", _, _) => too_many(),
         _ => Err(format!("unknown command {command}, run moy for help")),
     }
 }

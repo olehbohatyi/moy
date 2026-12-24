@@ -2,12 +2,11 @@
 
 use crate::cnfg;
 use crate::disk;
+use crate::rule::{self, Rules};
 use crate::term::{reason, Ui};
 use std::collections::HashSet;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 /// Every folder is shared: moy goes inside and links only files.
 ///
@@ -77,6 +76,8 @@ pub struct Link {
     pub source: PathBuf,
     /// In the system.
     pub target: PathBuf,
+    /// In .moyignore: not attached, and only shown while it is.
+    pub ignored: bool,
 }
 
 pub struct Package {
@@ -84,6 +85,7 @@ pub struct Package {
     pub links: Vec<Link>,
     /// A link inside the package. Then the package is not attached.
     pub stray: Option<PathBuf>,
+    pub rules: Rules,
 }
 
 impl Package {
@@ -92,6 +94,7 @@ impl Package {
             name: name.into(),
             links: Vec::new(),
             stray: None,
+            rules: Rules::default(),
         }
     }
 }
@@ -198,9 +201,18 @@ impl Repo {
             name: name.into(),
             links: Vec::new(),
             stray: disk::find(&dir, &|_, meta| meta.is_symlink()),
+            rules: Rules::default(),
         };
         if package.stray.as_ref() != Some(&dir) {
-            collect(ui, &dir, Path::new(""), &mut package.links)?;
+            collect(ui, &dir, Path::new(""), &mut package)?;
+            package.rules.package = dir;
+        }
+        let rels: Vec<PathBuf> = package.links.iter().map(|l| l.rel.clone()).collect();
+        let ignored = package.rules.ignored(&rels)?;
+        for link in &mut package.links {
+            // Without its own link moy would not find the folder again.
+            let own = name == "moy" && link.rel == Path::new(OWN).join(TOML);
+            link.ignored = !own && ignored.contains(&link.rel);
         }
         Ok(package)
     }
@@ -210,6 +222,7 @@ impl Repo {
             rel: rel.into(),
             source: self.root.join(package).join(rel),
             target: ui.home.join(rel),
+            ignored: false,
         }
     }
 
@@ -223,6 +236,7 @@ impl Repo {
                 rel,
                 source,
                 target,
+                ignored: false,
             })
         })
     }
@@ -275,15 +289,15 @@ impl Repo {
     /// Folders around these links that have something new, with the number of
     /// files and of folders directly in them. Only for a notice, so what
     /// cannot be read or asked is left out.
-    pub fn news(&self, ui: &Ui, links: &[&Link]) -> Vec<(PathBuf, usize, usize)> {
-        let packages: Vec<PathBuf> = disk::entries(&self.root)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(name, _)| name.into())
-            .collect();
+    pub fn news(
+        &self,
+        ui: &Ui,
+        packages: &[Package],
+        links: &[&Link],
+    ) -> Vec<(PathBuf, usize, usize)> {
         let in_package = |rel: &Path| {
             let mut all = packages.iter();
-            all.any(|p| disk::exists(&self.root.join(p).join(rel)))
+            all.any(|p| disk::exists(&self.root.join(&p.name).join(rel)))
         };
         let good = |rel: &Path| {
             let mut parts = rel.iter();
@@ -304,31 +318,41 @@ impl Repo {
                     let Ok(meta) = fs::symlink_metadata(&path) else {
                         continue;
                     };
-                    if name == ".DS_Store" || name == ".git" || in_package(&rel) {
+                    if name == ".DS_Store"
+                        || name == ".git"
+                        || rule::is_rules(&name)
+                        || in_package(&rel)
+                    {
                         continue;
                     } else if meta.is_dir() {
-                        // One file is enough, and a cache may have thousands.
-                        dirs.extend(below(&rel, 1).pop().map(|first| (rel, first)));
+                        dirs.push(rel);
                     } else if meta.is_file() && good(&rel) {
                         files.push(rel);
                     }
                 }
                 // The rules of every package with this folder count.
-                let owners: Vec<&PathBuf> = packages
+                let owners: Vec<&Package> = packages
                     .iter()
-                    .filter(|p| self.root.join(p).join(&folder).is_dir())
+                    .filter(|p| self.root.join(&p.name).join(&folder).is_dir())
                     .collect();
                 let mut ask = files.clone();
-                ask.extend(dirs.iter().map(|(_, first)| first.clone()));
-                let ignored = self.ignored_by(&owners, &ask);
+                ask.extend(dirs.iter().map(|dir| dir.join("")));
+                let ignored = Repo::ignored_by(&owners, &ask);
                 files.retain(|f| !ignored.contains(f));
-                dirs.retain(|(dir, first)| {
+                // An ignored folder is not even read: a cache may have thousands
+                // of files. In the others the first good file is enough.
+                dirs.retain(|dir| !ignored.contains(dir));
+                let firsts: Vec<PathBuf> = dirs.iter().flat_map(|dir| below(dir, 1)).collect();
+                let ignored = Repo::ignored_by(&owners, &firsts);
+                dirs.retain(|dir| {
+                    let Some(first) = firsts.iter().find(|f| f.starts_with(dir)) else {
+                        return false;
+                    };
                     if !ignored.contains(first) {
                         return true;
                     }
-                    // Only the files decide: a rule can take one of them back.
                     let all = below(dir, usize::MAX);
-                    let ignored = self.ignored_by(&owners, &all);
+                    let ignored = Repo::ignored_by(&owners, &all);
                     all.iter().any(|f| !ignored.contains(f))
                 });
                 let (files, dirs) = (files.len(), dirs.len());
@@ -337,56 +361,10 @@ impl Repo {
             .collect()
     }
 
-    /// Which of these paths below home does git ignore in one of the packages?
-    fn ignored_by(&self, packages: &[&PathBuf], rels: &[PathBuf]) -> HashSet<PathBuf> {
-        let names: Vec<PathBuf> = packages
-            .iter()
-            .flat_map(|p| rels.iter().map(|rel| p.join(rel)))
-            .collect();
-        let ignored = self.ignored(&names).unwrap_or_default();
-        ignored
-            .iter()
-            .map(|name| name.components().skip(1).collect())
-            .collect()
-    }
-
-    /// Which of these files, below the dotfiles folder, does git ignore? Git
-    /// knows its own rules best. Without a git repository it is none.
-    pub fn ignored(&self, files: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
-        use std::os::unix::ffi::OsStrExt;
-        if files.is_empty() || !self.root.ancestors().any(|d| disk::exists(&d.join(".git"))) {
-            return Ok(Vec::new());
-        }
-        let fail = |why: String| format!("git cannot tell what it ignores: {why}");
-        let mut git = Command::new("git")
-            .args(["check-ignore", "-z", "--stdin"])
-            .current_dir(&self.root)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| fail(reason(&e)))?;
-        let mut names = Vec::new();
-        for file in files {
-            names.extend_from_slice(file.as_os_str().as_bytes());
-            names.push(0);
-        }
-        // In a thread: git answers while it is still reading.
-        let mut stdin = git.stdin.take().ok_or_else(|| fail("no input".into()))?;
-        let writer = std::thread::spawn(move || stdin.write_all(&names));
-        let done = git.wait_with_output().map_err(|e| fail(reason(&e)))?;
-        let _ = writer.join();
-        // 0: some are ignored, 1: none.
-        if !matches!(done.status.code(), Some(0 | 1)) {
-            return Err(fail(done.status.to_string()));
-        }
-        let answer = done.stdout.split(|b| *b == 0).filter(|n| !n.is_empty());
-        Ok(answer
-            .map(|n| PathBuf::from(std::ffi::OsStr::from_bytes(n)))
-            .collect())
+    /// Which of these paths below home does one of the packages ignore?
+    fn ignored_by(packages: &[&Package], rels: &[PathBuf]) -> HashSet<PathBuf> {
+        let all = packages.iter().map(|p| p.rules.ignored(rels));
+        all.flat_map(Result::unwrap_or_default).collect()
     }
 
     pub fn state(&self, ui: &Ui, link: &Link) -> State {
@@ -468,18 +446,25 @@ fn folders_above(rel: &Path) -> Vec<PathBuf> {
     all
 }
 
-fn collect(ui: &Ui, dir: &Path, rel: &Path, links: &mut Vec<Link>) -> Result<(), String> {
+fn collect(ui: &Ui, dir: &Path, rel: &Path, package: &mut Package) -> Result<(), String> {
     for (name, source) in disk::entries(&dir.join(rel))? {
         if name == ".git" || name == ".DS_Store" {
+            continue;
+        }
+        if all_shared() && rule::is_rules(&name) {
+            if name == rule::NAME {
+                package.rules.dirs.push(rel.into());
+            }
             continue;
         }
         let rel = rel.join(&name);
         let meta = fs::symlink_metadata(&source)
             .map_err(|e| format!("{}: {}", ui.show(&source), reason(&e)))?;
         if meta.is_dir() && (all_shared() || is_shared(&rel)) {
-            collect(ui, dir, &rel, links)?;
+            collect(ui, dir, &rel, package)?;
         } else if meta.is_dir() || meta.is_file() {
-            links.push(Link {
+            package.links.push(Link {
+                ignored: false,
                 target: ui.home.join(&rel),
                 rel,
                 source,

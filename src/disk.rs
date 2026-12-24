@@ -1,5 +1,6 @@
 //! File work. Everything that changes the disk is here.
 
+use crate::rule::is_rules;
 use crate::term::{reason, show};
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -99,12 +100,12 @@ pub struct Diff {
     pub skips: Vec<(PathBuf, usize)>,
 }
 
-/// Tells which of these files git ignores.
-pub type Ignored<'a> = dyn Fn(&[PathBuf]) -> Result<Vec<PathBuf>, String> + 'a;
+/// Tells which of these paths .moyignore has. A folder ends with a slash.
+pub type Ignored<'a> = dyn Fn(&[PathBuf]) -> Result<HashSet<PathBuf>, String> + 'a;
 
 /// What is new in a folder of the system: its own files, and only a number for
-/// each folder inside. The number is left out if git ignores the folder, which
-/// `ignored` tells for files below `system`.
+/// each folder inside. An ignored folder is not even read. `ignored` gets paths
+/// below `system`.
 pub fn news(system: &Path, package: &Path, ignored: &Ignored) -> Result<Diff, String> {
     let mut out = Diff::default();
     let mut inside = Vec::new();
@@ -116,16 +117,16 @@ pub fn news(system: &Path, package: &Path, ignored: &Ignored) -> Result<Diff, St
             continue;
         } else if name == ".git" {
             out.stays.push((sub, "git data"));
+        } else if is_rules(&name) {
+            // Also as a link: moy does not make them any more.
+            out.stays.push((sub, "not a config"));
         } else if meta.is_symlink() {
             // A link that is already made is nothing to talk about.
             if path.canonicalize().ok().as_ref() != Some(&ours) {
                 out.stays.push((sub, "link"));
             }
         } else if meta.is_dir() {
-            let mut files = Vec::new();
-            let good = |sub: &Path| !exists(&package.join(sub));
-            files_below(system, &sub, &good, usize::MAX, &mut files);
-            inside.push((sub, files));
+            inside.push(sub);
         } else if !meta.is_file() {
             out.stays.push((sub, "not a file"));
         } else if exists(&ours) {
@@ -135,20 +136,33 @@ pub fn news(system: &Path, package: &Path, ignored: &Ignored) -> Result<Diff, St
         }
     }
     let mut all = out.extra.clone();
-    all.extend(inside.iter().flat_map(|(_, files)| files.iter().cloned()));
-    let ignored: HashSet<PathBuf> = ignored(&all)?.into_iter().collect();
-    let (stay, extra) = out.extra.into_iter().partition(|f| ignored.contains(f));
+    all.extend(inside.iter().map(|sub| sub.join("")));
+    let found = ignored(&all)?;
+    let is_found = |sub: &PathBuf| found.contains(sub);
+    let (stay, extra): (Vec<_>, Vec<_>) = out.extra.into_iter().partition(is_found);
     out.extra = extra;
-    let stay: Vec<PathBuf> = stay;
-    out.stays
-        .extend(stay.into_iter().map(|f| (f, "git ignores it")));
-    for (sub, files) in inside {
-        match files.iter().filter(|f| !ignored.contains(*f)).count() {
+    let (closed, inside): (Vec<_>, Vec<_>) = inside.into_iter().partition(is_found);
+    let mut stay_too = Vec::new();
+    let mut all = Vec::new();
+    let mut counted = Vec::new();
+    for sub in inside {
+        let mut files = Vec::new();
+        let good = |sub: &Path| !exists(&package.join(sub));
+        files_below(system, &sub, &good, usize::MAX, &mut files);
+        all.extend(files.iter().cloned());
+        counted.push((sub, files));
+    }
+    let found = ignored(&all)?;
+    for (sub, files) in counted {
+        match files.iter().filter(|f| !found.contains(*f)).count() {
             0 if files.is_empty() => {}
-            0 => out.stays.push((sub.join(""), "git ignores it")),
+            0 => stay_too.push(sub),
             n => out.skips.push((sub.join(""), n)),
         }
     }
+    let folders = closed.into_iter().chain(stay_too).map(|sub| sub.join(""));
+    let stay = stay.into_iter().chain(folders);
+    out.stays.extend(stay.map(|sub| (sub, "in .moyignore")));
     Ok(out)
 }
 
@@ -170,7 +184,7 @@ pub fn files_below(
         let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if name == ".DS_Store" || name == ".git" {
+        if name == ".DS_Store" || name == ".git" || is_rules(&name) {
             continue;
         } else if meta.is_dir() {
             files_below(root, &sub, good, limit, out);

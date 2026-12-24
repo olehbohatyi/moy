@@ -3,6 +3,7 @@
 use crate::cnfg;
 use crate::disk::{self, Undo};
 use crate::repo::{self, Link, Package, Repo, State};
+use crate::rule;
 use crate::term::{reason, Ui};
 use crate::Outcome;
 use std::fs;
@@ -142,7 +143,7 @@ fn configure(ui: &Ui, repo: Repo) -> Result<Outcome, String> {
         let package = run.repo.package(ui, "moy")?;
         if !run.warn_stray(&package) {
             for link in &package.links {
-                run.attach_link("moy", link);
+                run.attach_listed("moy", link);
             }
         }
     }
@@ -169,8 +170,10 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
         let mut rows = Vec::new();
         for link in package.links.iter().filter(|l| matches(l)) {
             let state = run.repo.state(ui, link);
-            // A skipped package is only worth a line while it is attached.
-            if !skip || matches!(state, State::Attached { .. } | State::Folded(_)) {
+            // A skipped package or an ignored file is only worth a line while
+            // it is attached.
+            let quiet = skip || link.ignored;
+            if !quiet || matches!(state, State::Attached { .. } | State::Folded(_)) {
                 rows.push((link, state));
             }
         }
@@ -195,7 +198,9 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
     if repo::all_shared() {
         let rows = shown.iter().flat_map(|(_, rows, _)| rows);
         let links: Vec<&Link> = rows.map(|(link, _)| *link).collect();
-        for (i, (folder, files, folders)) in run.repo.news(ui, &links).into_iter().enumerate() {
+        for (i, (folder, files, folders)) in
+            run.repo.news(ui, &packages, &links).into_iter().enumerate()
+        {
             let what = match (files, folders) {
                 (n, 0) => count(n, "file"),
                 (0, n) => count(n, "folder"),
@@ -230,7 +235,8 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
             continue;
         }
         let states = package.links.iter().map(|l| (l, run.repo.state(ui, l)));
-        shown.push((package, states.collect::<Vec<_>>()));
+        let listed = states.filter(|(link, state)| !is_left(link, state));
+        shown.push((package, listed.collect::<Vec<_>>()));
     }
     if !ui.dry {
         let names = shown.iter().filter(|(_, rows)| !rows.is_empty());
@@ -243,6 +249,7 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
         for (link, state) in rows {
             match state {
                 State::Attached { .. } => {}
+                _ if link.ignored => {}
                 State::Blocked(_) => blocked.push((package, link)),
                 _ => {
                     if let State::Folded(folder) = state {
@@ -308,7 +315,7 @@ pub fn attach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
     let mut run = Run::new(ui, repo, std::slice::from_ref(&package));
     if !run.warn_stray(&package) {
         for link in &package.links {
-            run.attach_link(name, link);
+            run.attach_listed(name, link);
         }
     }
     if ui.dry {
@@ -344,8 +351,10 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     }
 
     let repo = open(ui)?;
+    let mut package = Package::empty(name);
     if repo.root.join(name).is_dir() {
-        if let Some(stray) = repo.package(ui, name)?.stray {
+        package = repo.package(ui, name)?;
+        if let Some(stray) = package.stray {
             return Err(format!(
                 "{} is a link, the dotfiles folder holds only files",
                 ui.show(&stray)
@@ -355,9 +364,23 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     let link = repo.link(ui, name, &rel);
     let state = repo.state(ui, &link);
     let in_package = disk::exists(&link.source);
+    if repo::all_shared() {
+        let file = rel.file_name().unwrap_or_default();
+        if rule::is_rules(file) {
+            let file = file.to_string_lossy();
+            return Err(format!(
+                "{shown}: {file} is not a config, moy never links it"
+            ));
+        }
+        let folder = link.source.is_dir() || matches!(state, State::Folder);
+        let ask = if folder { rel.join("") } else { rel.clone() };
+        if package.rules.ignored(&[ask])?.contains(&rel) {
+            return Err(format!("{shown} is in {} of {name}", rule::NAME));
+        }
+    }
     // deprecated: with MOY_LIST=1 a folder is moved as a whole, further below.
     if repo::all_shared() && (link.source.is_dir() || matches!(state, State::Folder)) {
-        return take_folder(ui, repo, name, &link, &state);
+        return take_folder(ui, repo, package, &link, &state);
     }
     if !in_package {
         match &state {
@@ -386,11 +409,11 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
 
 /// Move the files directly in a folder into the package, one by one. Folders
 /// inside are only counted: the user names them to add them. The folder stays,
-/// and so does what git ignores, links and a nested .git.
+/// and so does what is in .moyignore, links and a nested .git.
 fn take_folder(
     ui: &Ui,
     repo: Repo,
-    name: &str,
+    package: Package,
     folder: &Link,
     state: &State,
 ) -> Result<Outcome, String> {
@@ -400,18 +423,17 @@ fn take_folder(
         State::Blocked(why) => return Err(format!("{shown}: {why}")),
         _ => {}
     }
-    let mut known = Vec::new();
-    if folder.source.is_dir() {
-        known = repo.package(ui, name)?.links;
-        known.retain(|l| l.rel.starts_with(&folder.rel));
-    }
+    let name = &*package.name;
+    let mut known = package.links;
+    known.retain(|l| l.rel.starts_with(&folder.rel) && !is_left(l, &repo.state(ui, l)));
     let mut diff = disk::Diff::default();
     if matches!(state, State::Folder) {
-        let below = Path::new(name).join(&folder.rel);
-        let ignored = |files: &[PathBuf]| {
-            let files: Vec<PathBuf> = files.iter().map(|sub| below.join(sub)).collect();
-            let ignored = repo.ignored(&files)?;
-            let subs = ignored.iter().filter_map(|f| f.strip_prefix(&below).ok());
+        let ignored = |subs: &[PathBuf]| {
+            let rels: Vec<PathBuf> = subs.iter().map(|sub| folder.rel.join(sub)).collect();
+            let found = package.rules.ignored(&rels)?;
+            let subs = found
+                .iter()
+                .filter_map(|r| r.strip_prefix(&folder.rel).ok());
             Ok(subs.map(PathBuf::from).collect())
         };
         diff = disk::news(&folder.target, &folder.source, &ignored)?;
@@ -487,7 +509,7 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
             let state = run.repo.state(ui, link);
             match state {
                 State::Detached => continue,
-                _ if is_identical(link, &state) => continue,
+                _ if is_left(link, &state) || is_identical(link, &state) => continue,
                 State::Attached { own: true } => open.push((package, link)),
                 // Only shown, and a dry run does not even do that.
                 _ if ui.dry => continue,
@@ -524,7 +546,9 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
     let package = repo.placed(ui, known(ui, &repo, name)?);
     let mut run = Run::new(ui, repo, std::slice::from_ref(&package));
     for link in &package.links {
-        run.detach_link(name, link);
+        if !is_left(link, &run.repo.state(ui, link)) {
+            run.detach_link(name, link);
+        }
     }
     if ui.dry {
         ui.say(NO_CHANGE);
@@ -532,6 +556,51 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
         ui.say("moy will start anew");
     }
     Ok(run.worst)
+}
+
+/// `moy d [name] [file]`
+pub fn detach_file(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
+    let repo = open(ui)?;
+    let package = known(ui, &repo, name)?;
+    let path = repo::expand(ui, path)?;
+    let shown = ui.show(&path);
+    let missing = || format!("{shown} is not in the package {name}");
+    let rel = ui.below_home(&path).ok_or_else(missing)?;
+    let link = repo.link(ui, name, rel);
+    if rel.as_os_str().is_empty() || !disk::exists(&link.source) {
+        return Err(missing());
+    }
+    // deprecated: with MOY_LIST=1 a folder may have one link as a whole.
+    let whole = match repo.state(ui, &link) {
+        State::Folded(folder) => Some(folder.target),
+        _ if !repo::all_shared() => {
+            Some(ui.home.join(repo::link_point(rel))).filter(|point| *point != link.target)
+        }
+        _ => None,
+    };
+    if let Some(whole) = whole {
+        return Err(format!("{} is linked as a whole", ui.show(&whole)));
+    }
+    if repo::all_shared() && link.source.is_dir() {
+        return Err(format!(
+            "{shown} is a folder, name a file or the package: moy d {name}"
+        ));
+    }
+    let mut run = Run::new(ui, repo, std::slice::from_ref(&package));
+    run.detach_link(name, &link);
+    let own = name == "moy" && Path::new(repo::OWN).join(repo::TOML).starts_with(rel);
+    if ui.dry {
+        ui.say(NO_CHANGE);
+    } else if own && run.worst == Outcome::Good {
+        ui.say("moy will start anew");
+    }
+    Ok(run.worst)
+}
+
+/// In .moyignore and not attached: moy does nothing with it and does not show
+/// it. An old folder link is still worth a line.
+fn is_left(link: &Link, state: &State) -> bool {
+    link.ignored && !matches!(state, State::Attached { .. } | State::Folded(_))
 }
 
 /// Not attached, but the same content is there. Nothing to decide: attach
@@ -718,6 +787,14 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// Attach a file, unless it is in .moyignore.
+    fn attach_listed(&mut self, package: &str, link: &Link) {
+        let attached = matches!(self.repo.state(self.ui, link), State::Attached { .. });
+        if !link.ignored || attached {
+            self.attach_link(package, link);
+        }
+    }
+
     fn attach_link(&mut self, package: &str, link: &Link) {
         let ui = self.ui;
         let state = self.repo.state(ui, link);
@@ -762,6 +839,7 @@ impl<'a> Run<'a> {
         let all = self.repo.package(self.ui, package)?.links;
         let links: Vec<(PathBuf, PathBuf)> = all
             .into_iter()
+            .filter(|l| !l.ignored)
             .filter_map(|l| Some((l.rel.strip_prefix(&folder.rel).ok()?.into(), l.source)))
             .collect();
         disk::unfold(&folder.target, &links)
