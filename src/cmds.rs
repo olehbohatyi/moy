@@ -159,30 +159,52 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
     let skipped = repo.skipped()?;
     let packages = repo.packages(ui)?;
     let mut run = Run::new(ui, repo, &packages);
-    let mut shown = false;
+    let mut shown = Vec::new();
     for package in &packages {
         let matches = |l: &Link| match name {
             Some(n) => package.name.contains(n) || l.rel.to_string_lossy().contains(n),
             None => true,
         };
         let skip = skipped.contains(&package.name);
+        let mut rows = Vec::new();
         for link in package.links.iter().filter(|l| matches(l)) {
             let state = run.repo.state(ui, link);
             // A skipped package is only worth a line while it is attached.
-            if skip && !matches!(state, State::Attached { .. } | State::Folded(_)) {
-                continue;
+            if !skip || matches!(state, State::Attached { .. } | State::Folded(_)) {
+                rows.push((link, state));
             }
-            run.row(&package.name, link, &state);
-            shown = true;
         }
-        if !skip && name.is_none_or(|n| package.name.contains(n)) {
-            shown |= run.warn_stray(package);
+        let stray =
+            !skip && package.stray.is_some() && name.is_none_or(|n| package.name.contains(n));
+        if stray || !rows.is_empty() {
+            shown.push((package, rows, stray));
+        }
+    }
+    run.fit(shown.iter().map(|(package, _, _)| &*package.name));
+    for (package, rows, stray) in &shown {
+        run.rows(&package.name, rows);
+        if *stray {
+            run.warn_stray(package);
         }
     }
     match name {
-        Some(n) if !shown => return Err(format!("nothing found for {n}")),
+        Some(n) if shown.is_empty() => return Err(format!("nothing found for {n}")),
         None => run.hint_if_empty(&packages),
         _ => {}
+    }
+    if repo::all_shared() {
+        let rows = shown.iter().flat_map(|(_, rows, _)| rows);
+        let links: Vec<&Link> = rows.map(|(link, _)| *link).collect();
+        for (i, (folder, files, folders)) in run.repo.news(ui, &links).into_iter().enumerate() {
+            let what = match (files, folders) {
+                (n, 0) => count(n, "file"),
+                (0, n) => count(n, "folder"),
+                (f, d) => format!("{}, {}", count(f, "file"), count(d, "folder")),
+            };
+            let space = if i == 0 { "\n" } else { "" };
+            let folder = ui.show(&ui.home.join(folder));
+            ui.say(&format!("{space}found new in {folder}: {what}"));
+        }
     }
     Ok(run.worst)
 }
@@ -201,16 +223,24 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
     let mut blocked = Vec::new();
     let mut folded = Vec::new();
     let mut stuck = false;
+    let mut shown = Vec::new();
     for package in &packages {
         if run.warn_stray(package) {
             stuck = true;
             continue;
         }
-        for link in &package.links {
-            let state = run.repo.state(ui, link);
-            if !ui.dry {
-                run.row(&package.name, link, &state);
-            }
+        let states = package.links.iter().map(|l| (l, run.repo.state(ui, l)));
+        shown.push((package, states.collect::<Vec<_>>()));
+    }
+    if !ui.dry {
+        let names = shown.iter().filter(|(_, rows)| !rows.is_empty());
+        run.fit(names.map(|(package, _)| &*package.name));
+        for (package, rows) in &shown {
+            run.rows(&package.name, rows);
+        }
+    }
+    for (package, rows) in shown {
+        for (link, state) in rows {
             match state {
                 State::Attached { .. } => {}
                 State::Blocked(_) => blocked.push((package, link)),
@@ -225,6 +255,8 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
     }
     run.hint_if_empty(&packages);
     if ui.dry {
+        let names = open.iter().chain(&blocked);
+        run.fit(names.map(|(package, _)| &*package.name));
         for (package, link) in &open {
             run.attach_link(&package.name, link);
         }
@@ -352,7 +384,8 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     Ok(run.worst)
 }
 
-/// Move the files of a folder into the package, one by one. The folder stays,
+/// Move the files directly in a folder into the package, one by one. Folders
+/// inside are only counted: the user names them to add them. The folder stays,
 /// and so does what git ignores, links, private keys and a nested .git.
 fn take_folder(
     ui: &Ui,
@@ -374,41 +407,38 @@ fn take_folder(
     }
     let mut diff = disk::Diff::default();
     if matches!(state, State::Folder) {
-        diff = disk::diff(&folder.target, &folder.source, &folder.rel)?;
-        // Links that moy or GNU Stow made earlier are nothing to talk about.
-        diff.stays.retain(|(sub, _)| {
-            folder.target.join(sub).canonicalize().ok() != Some(folder.source.join(sub))
-        });
         let below = Path::new(name).join(&folder.rel);
-        let files: Vec<PathBuf> = diff.extra.iter().map(|sub| below.join(sub)).collect();
-        for file in repo.ignored(&files)? {
-            if let Ok(sub) = file.strip_prefix(&below) {
-                diff.extra.retain(|e| e != sub);
-                diff.stays.push((sub.into(), "git ignores it"));
-            }
-        }
+        let ignored = |files: &[PathBuf]| {
+            let files: Vec<PathBuf> = files.iter().map(|sub| below.join(sub)).collect();
+            let ignored = repo.ignored(&files)?;
+            let subs = ignored.iter().filter_map(|f| f.strip_prefix(&below).ok());
+            Ok(subs.map(PathBuf::from).collect())
+        };
+        diff = disk::news(&folder.target, &folder.source, &folder.rel, &ignored)?;
     }
-    // Only what is new is worth a list; the rest gets its own lines below.
-    diff.same = 0;
-    diff.differs.clear();
 
     let mut run = Run::new(ui, repo, &[Package::empty(name)]);
     if known.is_empty() && diff.extra.is_empty() {
         run.describe(&diff).iter().for_each(|line| ui.say(line));
+        if let Some((inner, _)) = diff.skips.first() {
+            let inner = ui.show(&folder.target.join(inner));
+            return Err(format!(
+                "{shown} has only folders to take, name one: moy a {name} {inner}"
+            ));
+        }
         return Err(format!("{shown} has no files to take"));
     }
     if !diff.extra.is_empty() && !ui.dry {
         ui.say(&shown);
         run.describe(&diff).iter().for_each(|line| ui.say(line));
-        let count = diff.extra.len();
-        ui.say(&format!(
-            "take {count} {} into {}?",
-            if count == 1 { "file" } else { "files" },
-            ui.show(&folder.source)
-        ));
+        let files = count(diff.extra.len(), "file");
+        ui.say(&format!("take {files} into {}?", ui.show(&folder.source)));
         if ui.ask(&["okay", "skip"], "skip") == "skip" {
             return Ok(Outcome::Left);
         }
+    } else if !diff.skips.is_empty() && !ui.dry {
+        ui.say(&shown);
+        run.describe(&diff).iter().for_each(|line| ui.say(line));
     }
     for link in &known {
         run.attach_link(name, link);
@@ -463,6 +493,7 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
         .collect();
     let mut run = Run::new(ui, repo, &packages);
     let mut open = Vec::new();
+    let mut shown = Vec::new();
     for package in &packages {
         for link in &package.links {
             let state = run.repo.state(ui, link);
@@ -470,11 +501,17 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
                 State::Detached => continue,
                 _ if is_identical(link, &state) => continue,
                 State::Attached { own: true } => open.push((package, link)),
+                // Only shown, and a dry run does not even do that.
+                _ if ui.dry => continue,
                 _ => {}
             }
-            if !ui.dry {
-                run.row(&package.name, link, &state);
-            }
+            shown.push((package, link, state));
+        }
+    }
+    run.fit(shown.iter().map(|(package, _, _)| &*package.name));
+    if !ui.dry {
+        for (package, link, state) in &shown {
+            run.row(&package.name, link, state);
         }
     }
     // Conflicts are not ours, so they do not count here.
@@ -514,6 +551,11 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
 fn is_identical(link: &Link, state: &State) -> bool {
     matches!(state, State::File | State::Folder)
         && disk::same(&link.source, &link.target).unwrap_or(false)
+}
+
+/// `1 file`, `2 files`
+fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 fn is_name(name: &str) -> bool {
@@ -558,7 +600,7 @@ impl<'a> Run<'a> {
             _ if is_identical(link, state) => ("detached", path),
             State::Folded(folder) => {
                 let folder = self.ui.show(&folder.target);
-                ("detached", format!("{path} (all of {folder} is one link)"))
+                ("detached", format!("{path} (old folder link {folder})"))
             }
             State::File | State::Folder => ("conflict", path),
             State::Foreign(to) => ("conflict", format!("{path} -> {}", self.ui.show(to))),
@@ -568,6 +610,33 @@ impl<'a> Run<'a> {
             self.note(Outcome::Left);
         }
         self.ui.row(self.width, package, word, &path);
+    }
+
+    /// The rows of one package. An old folder link is one row, not one for each
+    /// file in it.
+    fn rows(&mut self, package: &str, rows: &[(&Link, State)]) {
+        let mut done: Vec<&Path> = Vec::new();
+        for (link, state) in rows {
+            let State::Folded(folder) = state else {
+                self.row(package, link, state);
+                continue;
+            };
+            if done.contains(&&*folder.rel) {
+                continue;
+            }
+            done.push(&folder.rel);
+            let same = |s: &State| matches!(s, State::Folded(f) if f.rel == folder.rel);
+            let files = count(rows.iter().filter(|(_, s)| same(s)).count(), "file");
+            let path = self.ui.show(&folder.target);
+            let path = format!("{path} (old folder link, {files})");
+            self.ui.row(self.width, package, "detached", &path);
+        }
+    }
+
+    /// Make the first column as wide as these names need.
+    fn fit<'n>(&mut self, names: impl Iterator<Item = &'n str>) {
+        let width = names.map(|n| n.chars().count()).max();
+        self.width = width.unwrap_or(0).max(3);
     }
 
     /// Show the state as it is after the work.
@@ -797,6 +866,13 @@ impl<'a> Run<'a> {
         let plain = |paths: &[PathBuf]| paths.iter().map(|p| p.display().to_string()).collect();
         list("diff", plain(&diff.differs));
         list("here", plain(&diff.extra));
+        let skips = diff.skips.iter();
+        list(
+            "skip",
+            skips
+                .map(|(p, n)| format!("{} ({})", p.display(), count(*n, "file")))
+                .collect(),
+        );
         let stays = diff.stays.iter();
         list(
             "stay",

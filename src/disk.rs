@@ -1,6 +1,8 @@
 //! File work. Everything that changes the disk is here.
 
 use crate::term::{reason, show};
+use std::cell::Cell;
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -94,8 +96,107 @@ pub struct Diff {
     pub extra: Vec<PathBuf>,
     /// Only in the system, and never taken: links, keys, a nested .git.
     pub stays: Vec<(PathBuf, &'static str)>,
+    /// Folders inside, and how many new files they have.
+    pub skips: Vec<(PathBuf, usize)>,
 }
 
+/// Tells which of these files git ignores.
+pub type Ignored<'a> = dyn Fn(&[PathBuf]) -> Result<Vec<PathBuf>, String> + 'a;
+
+/// What is new in a folder of the system: its own files, and only a number for
+/// each folder inside. The number is left out if git ignores the folder, which
+/// `ignored` tells for files below `system`.
+pub fn news(system: &Path, package: &Path, rel: &Path, ignored: &Ignored) -> Result<Diff, String> {
+    let mut out = Diff::default();
+    let mut inside = Vec::new();
+    for (name, path) in entries(system)? {
+        let sub = PathBuf::from(&name);
+        let ours = package.join(&sub);
+        let meta = fs::symlink_metadata(&path).map_err(|e| at(&path, e))?;
+        if name == ".DS_Store" {
+            continue;
+        } else if name == ".git" {
+            out.stays.push((sub, "git data"));
+        } else if meta.is_symlink() {
+            // A link that is already made is nothing to talk about.
+            if path.canonicalize().ok().as_ref() != Some(&ours) {
+                out.stays.push((sub, "link"));
+            }
+        } else if meta.is_dir() {
+            let mut files = Vec::new();
+            let private = Cell::new(false);
+            let good = |sub: &Path, path: &Path| {
+                if exists(&package.join(sub)) {
+                    return false;
+                }
+                let secret = is_private(&rel.join(sub), path);
+                private.set(private.get() || secret);
+                !secret
+            };
+            files_below(system, &sub, &good, usize::MAX, &mut files);
+            if files.is_empty() && private.get() {
+                out.stays.push((sub.join(""), "private"));
+            } else {
+                inside.push((sub, files));
+            }
+        } else if !meta.is_file() {
+            out.stays.push((sub, "not a file"));
+        } else if exists(&ours) {
+            continue;
+        } else if is_private(&rel.join(&sub), &path) {
+            out.stays.push((sub, "private"));
+        } else {
+            out.extra.push(sub);
+        }
+    }
+    let mut all = out.extra.clone();
+    all.extend(inside.iter().flat_map(|(_, files)| files.iter().cloned()));
+    let ignored: HashSet<PathBuf> = ignored(&all)?.into_iter().collect();
+    let (stay, extra) = out.extra.into_iter().partition(|f| ignored.contains(f));
+    out.extra = extra;
+    let stay: Vec<PathBuf> = stay;
+    out.stays
+        .extend(stay.into_iter().map(|f| (f, "git ignores it")));
+    for (sub, files) in inside {
+        match files.iter().filter(|f| !ignored.contains(*f)).count() {
+            0 if files.is_empty() => {}
+            0 => out.stays.push((sub.join(""), "git ignores it")),
+            n => out.skips.push((sub.join(""), n)),
+        }
+    }
+    Ok(out)
+}
+
+/// Files below `root/sub` that `good` accepts, at any depth, until there are
+/// `limit` of them. `good` gets the path below `root` and the full one. This is
+/// only for counting, so what cannot be read is left out.
+pub fn files_below(
+    root: &Path,
+    sub: &Path,
+    good: &dyn Fn(&Path, &Path) -> bool,
+    limit: usize,
+    out: &mut Vec<PathBuf>,
+) {
+    for (name, path) in entries(&root.join(sub)).unwrap_or_default() {
+        if out.len() >= limit {
+            return;
+        }
+        let sub = sub.join(&name);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if name == ".DS_Store" || name == ".git" {
+            continue;
+        } else if meta.is_dir() {
+            files_below(root, &sub, good, limit, out);
+        } else if meta.is_file() && good(&sub, &path) {
+            out.push(sub);
+        }
+    }
+}
+
+/// deprecated: only for MOY_LIST=1, `news` has taken its place.
+///
 /// `rel` is where the folder is below home; paths in the result are below it.
 pub fn diff(system: &Path, package: &Path, rel: &Path) -> Result<Diff, String> {
     fn walk(
@@ -198,6 +299,15 @@ fn backup_number(name: &OsStr, of: &OsStr) -> Option<u32> {
         "" => Some(1),
         n => n.strip_prefix('.')?.parse().ok().filter(|n| *n > 1),
     }
+}
+
+/// Is it `<name>.back`, `<name>.back.2` and so on?
+pub fn is_backup(name: &str) -> bool {
+    let base = match name.rsplit_once('.') {
+        Some((base, n)) if n.parse::<u32>().is_ok() => base,
+        _ => name,
+    };
+    base.ends_with(".back")
 }
 
 fn newest_number(path: &Path) -> u32 {
@@ -502,6 +612,16 @@ mod tests {
         assert_eq!(newest_backup(&file), Some(dir.join(".zshrc.back.3")));
         assert_eq!(next_backup(&file), dir.join(".zshrc.back.4"));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn knows_backups() {
+        for name in ["a.back", ".zshrc.back", "a.back.2"] {
+            assert!(is_backup(name), "{name}");
+        }
+        for name in ["back", "a.2", "a.back.txt", "backup"] {
+            assert!(!is_backup(name), "{name}");
+        }
     }
 
     #[test]

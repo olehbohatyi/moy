@@ -31,7 +31,7 @@ moy c [path]        config
 | `moy a` | show the status, ask, then attach all packages |
 | `moy a zsh` | attach one package |
 | `moy a zsh ~/.zshrc` | move a file from the system into a package, and attach it |
-| `moy a nvim ~/.config/nvim` | the same for all files of a folder |
+| `moy a nvim ~/.config/nvim` | the same for the files directly in a folder |
 | `moy d` | show the status, ask, then detach everything, moy too |
 | `moy d zsh` | detach one package |
 | `moy s` | show all packages |
@@ -53,7 +53,13 @@ Every folder inside `~/.dotfiles` is a package, and the paths in a package repea
 
 Every file in a package gets its own link. Folders are never linked: `moy` creates them in your home if they are missing, and links the files inside. So what a program writes next to its config, like a cache, stays out of `~/.dotfiles`.
 
-A new file in `~/.config/nvim` is not in your dotfiles by itself. Add it with `moy a nvim ~/.config/nvim/new.lua`.
+A new file in `~/.config/nvim` is not in your dotfiles by itself. `moy s` tells you about it below the list:
+
+```
+found new in ~/.config/nvim: 1 file, 1 folder
+```
+
+Add it with `moy a nvim ~/.config/nvim/new.lua`. What git ignores in your dotfiles is not mentioned.
 
 ## A new computer
 
@@ -72,7 +78,17 @@ moy a nvim ~/.config/nvim
 
 `moy` creates the folder, moves the configs into it and leaves links in their place.
 
-For a folder it lists the files first and asks. These stay where they are: files that git ignores in your dotfiles, links, private keys and a nested `.git`. A folder with a cache needs a `.gitignore` in `~/.dotfiles` first, or you add its files one by one.
+For a folder it lists the files first and asks. It takes one level only: folders inside are counted, and you name them to add them.
+
+```
+~/.abc
+here   new.toml
+skip   cache/ (150 files)
+take 1 file into ~/.dotfiles/abc/.abc?
+[o] okay   [s] skip
+```
+
+These stay where they are: files that git ignores in your dotfiles, links, private keys and a nested `.git`. If a program keeps its own files directly in the folder, add yours one by one, or list the others in `~/.dotfiles/.gitignore`.
 
 ## Coming from 0.1.0
 
@@ -111,7 +127,7 @@ linux = ["aerospace"]
 - After `moy d` your configs stay in the dotfiles folder. Unless `undo` brings back a `.back`, a program has no config until you attach it again.
 - Private keys in `~/.ssh` and everything in `~/.gnupg` are never taken. Other secrets are up to you: read the list before you take a folder.
 - `moy` finds your dotfiles folder through the link `~/.config/moy/moy.toml`. Edit the file in `~/.dotfiles`: an editor that replaces files would replace the link.
-- `.gitignore` matters only when you move a folder in. A file that is in a package always gets its link.
+- `.gitignore` matters when you move a folder in, and for what `moy s` calls new. A file that is in a package always gets its link.
 - The dotfiles folder holds only files. A package with a link inside is reported and not attached.
 - `moy d` also removes the folders it leaves empty.
 - Detach a package before you delete files from it. Otherwise a dead link stays behind, and `moy` no longer knows about it.
