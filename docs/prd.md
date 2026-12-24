@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | v0.1.0 implemented, not released |
+| Status | v0.1.0 released on 2026-12-24 |
 | Date | 2026-12-24 |
 | Owner | Oleh Bohatyi |
 | License | MIT |
