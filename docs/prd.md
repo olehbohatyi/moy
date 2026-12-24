@@ -259,7 +259,8 @@ dirs = [".ammonite", "Library/Application Support/Code/User"]
 - The folders above an open folder are open too.
 - A subfolder of an open folder is linked as a whole, unless it is listed too.
 - `moy a [name] [path]` refuses an open folder itself, and takes a file inside it.
-- A folder that was linked as a whole before it was opened is a conflict that names the way out: `moy d [name]`. Detach removes that link, the next attach links the files. What the program has written into the package by then stays there, to be deleted by hand.
+- A folder that was linked as a whole before it was opened is a conflict that names the way out: `moy d [name]`, delete what the program has written into the package, then `moy a [name]`. The order matters: the next attach links everything the package holds.
+- That detach removes the link of the whole folder, and offers `undo` if the folder has a backup, as in 8.4.
 - `moy` 0.1.0 does not know the table and stops with an error.
 
 There are no ignore patterns: they would hide such files, but the program would still write them into the dotfiles folder.
