@@ -21,7 +21,7 @@ I made it for myself and use it on a Mac with an Intel processor, so that is the
 
 ```
 moy a [name] [path] attach
-moy d [name]        detach
+moy d [name] [path] detach
 moy s [name]        status
 moy c [path]        config
 ```
@@ -34,6 +34,7 @@ moy c [path]        config
 | `moy a nvim ~/.config/nvim` | the same for the files directly in a folder |
 | `moy d` | show the status, ask, then detach everything, moy too |
 | `moy d zsh` | detach one package |
+| `moy d zsh ~/.zshrc` | detach one file |
 | `moy s` | show all packages |
 | `moy s zsh` | show what matches a name |
 | `moy c` | use the current folder, or show the configured one |
@@ -59,7 +60,26 @@ A new file in `~/.config/nvim` is not in your dotfiles by itself. `moy s` tells 
 found new in ~/.config/nvim: 1 file, 1 folder
 ```
 
-Add it with `moy a nvim ~/.config/nvim/new.lua`. What git ignores in your dotfiles is not mentioned.
+Add it with `moy a nvim ~/.config/nvim/new.lua`. To hear nothing about a file, see [.moyignore](#moyignore).
+
+## .moyignore
+
+Some programs keep their own files next to your configs. List them in a file called `.moyignore`, in the package, next to the files it is about. The syntax is the one of `.gitignore`:
+
+```
+~/.dotfiles/amm/.ammonite/.moyignore
+
+history
+cache/
+*.jar
+```
+
+It counts for its folder and everything below. `moy` leaves these files alone:
+
+- `moy s` does not call them new, and `moy a amm ~/.ammonite` does not take them. An ignored folder is not even read, however big it is.
+- A file that is in the package gets no link. So a file you have detached with `moy d amm ~/.ammonite/old.sc` stays detached if you list it. If it is still attached, a new rule changes nothing until you detach it.
+
+`.moyignore` itself never gets a link. Commit it with the rest, it then counts on all your computers. If you use one, `moy` needs `git` to read it.
 
 ## A new computer
 
@@ -88,11 +108,11 @@ take 1 file into ~/.dotfiles/abc/.abc?
 [o] okay   [s] skip
 ```
 
-These stay where they are: files that git ignores in your dotfiles, links and a nested `.git`. If a program keeps its own files directly in the folder, add yours one by one, or list the others in `~/.dotfiles/.gitignore`.
+These stay where they are: what is in `.moyignore`, links and a nested `.git`. If a program keeps its own files directly in the folder, add yours one by one, or list the others in `.moyignore`.
 
 ## Coming from 0.1.0
 
-`moy` 0.1.0 and GNU Stow link whole folders. The next `moy a` turns such a link into a normal folder with a link for each file. Everything in the package gets a link then, so first delete from the package what a program has written into it.
+`moy` 0.1.0 and GNU Stow link whole folders. The next `moy a` turns such a link into a normal folder with a link for each file. Everything in the package gets a link then, so first delete from the package what a program has written into it, or list it in `.moyignore`.
 
 ## When something is already there
 
@@ -127,7 +147,7 @@ linux = ["aerospace"]
 - After `moy d` your configs stay in the dotfiles folder. Unless `undo` brings back a `.back`, a program has no config until you attach it again.
 - `moy` does not look for secrets. Check for keys and passwords before you add files, above all if your dotfiles are public.
 - `moy` finds your dotfiles folder through the link `~/.config/moy/moy.toml`. Edit the file in `~/.dotfiles`: an editor that replaces files would replace the link.
-- `.gitignore` matters when you move a folder in, and for what `moy s` calls new. A file that is in a package always gets its link.
+- `.gitignore` is only for git. `moy` does not read it and never links it. For rules of your own that count everywhere, use `~/.config/git/ignore`: git reads it by default, and `moy` links it like any config.
 - The dotfiles folder holds only files. A package with a link inside is reported and not attached.
 - `moy d` also removes the folders it leaves empty.
 - Detach a package before you delete files from it. Otherwise a dead link stays behind, and `moy` no longer knows about it.
