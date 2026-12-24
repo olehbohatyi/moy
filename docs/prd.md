@@ -164,7 +164,9 @@ Then, or directly with a name:
 
 Identical means the same size, bytes and executable bits. Dates are ignored. Folders must have the same names and identical files.
 
-A question lists up to 20 names per word. A dry run lists all. From v0.2.0, a folder that exists only at the target is one line with the number of its files: `here   cache/ (154 files)`.
+A question lists up to 20 names per word. A dry run lists all.
+
+From v0.2.0, a folder that exists only at the target is one line: `here   cache/ (154 files)`. The number counts only what `take` would copy, and `take` still copies file by file. `stay` entries inside it keep their own lines. `moy a [name] --dry-run` still lists every file, to look for secrets before a `take`; `moy a --dry-run` uses the short form.
 
 ### 8.3 Move in: `moy a [name] [path]`
 
@@ -261,7 +263,7 @@ dirs = [".ammonite", "Library/Application Support/Code/User"]
 - `moy a [name] [path]` refuses an open folder itself, and takes a file inside it.
 - A folder that was linked as a whole before it was opened is a conflict that names the way out: `moy d [name]`, delete what the program has written into the package, then `moy a [name]`. The order matters: the next attach links everything the package holds.
 - That detach removes the link of the whole folder, and offers `undo` if the folder has a backup, as in 8.4.
-- `moy` 0.1.0 does not know the table and stops with an error.
+- `moy` 0.1.0 does not know the table: `moy a`, `moy a [name]` and `moy s` stop with an error, the other commands do not read `moy.toml`.
 
 There are no ignore patterns: they would hide such files, but the program would still write them into the dotfiles folder.
 
