@@ -842,7 +842,7 @@ fn private_keys_stay_wherever_their_folder_is() {
 
     // Only counted from above, and still private from inside.
     let ran = home.answer("a x ~/vault", "o\n");
-    has(&ran, "skip gpg/ (1 file) ssh/ (2 files)");
+    has(&ran, "skip ssh/ (1 file) stay gpg/ (private)");
     let ran = home.answer("a x ~/vault/ssh", "o\n");
     has(&ran, "here config stay id_rsa (private)");
     assert!(home.is_link("vault/ssh/config"));
@@ -1047,6 +1047,81 @@ fn status_tells_what_is_new() {
     let ran = home.moy("s");
     assert!(!ran.out.contains("in ~/.abc:"), "{}", ran.out);
     has(&ran, "found new in ~/.abc/themes: 2 files");
+}
+
+/// Make the dotfiles folder a git repository that ignores this.
+fn ignore(home: &Home, rules: &str) {
+    let done = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(home.at(".dotfiles"))
+        .status()
+        .unwrap();
+    assert!(done.success());
+    home.write(".dotfiles/.gitignore", rules);
+}
+
+#[test]
+fn news_only_next_to_files_of_the_package() {
+    let user = ".local/share/code/user";
+    let home = Home::with(&[(&format!("code/{user}/settings.json"), "s")]);
+    home.all("");
+    home.write(".local/share/code/cache/x", "x");
+    home.write(".local/share/code/state", "x");
+    let ran = home.moy("s");
+    assert!(!ran.out.contains("found new"), "{}", ran.out);
+    home.write(&format!("{user}/keys.json"), "k");
+    let end = format!("\n\nfound new in ~/{user}: 1 file\n");
+    let ran = home.moy("s");
+    assert!(ran.out.ends_with(&end), "{}", ran.out);
+}
+
+#[test]
+fn a_folder_with_nothing_to_take_is_no_news() {
+    let home = Home::with(&[("abc/.abc/config", "c")]);
+    home.all("");
+    ignore(&home, "*.log\n");
+    home.write(".abc/finder/.DS_Store", "f");
+    home.write(".abc/logs/deep/a.log", "l");
+    home.write(".abc/old/a.back", "b");
+    home.write(".gnupg/one", "key");
+    fs::create_dir_all(home.at(".abc/empty/deep")).unwrap();
+    fs::create_dir(home.at(".abc/links")).unwrap();
+    symlink("/tmp", home.at(".abc/links/tmp")).unwrap();
+    let ran = home.moy("s");
+    assert!(!ran.out.contains("found new"), "{}", ran.out);
+    // One good file is enough, also behind one that git ignores.
+    home.write(".abc/logs/deep/b", "b");
+    has(&home.moy("s"), "found new in ~/.abc: 1 folder");
+}
+
+#[test]
+fn ignore_rules_of_all_packages_in_a_folder_count() {
+    let home = Home::with(&[("app/.config/app/one", "1"), ("two/.config/app/two", "2")]);
+    home.all("");
+    ignore(&home, "/two/.config/app/junk\n/two/.config/app/cache/\n");
+    home.write(".config/app/junk", "j");
+    home.write(".config/app/cache/x", "x");
+    for command in ["s", "s app", "s two"] {
+        let ran = home.moy(command);
+        assert!(!ran.out.contains("found new"), "{command}: {}", ran.out);
+    }
+}
+
+#[test]
+fn private_files_are_not_counted() {
+    let home = Home::with(&[("x/.x", "x")]);
+    home.write("vault/gpg/one", "key");
+    home.write("vault/zoo/a", "a");
+    symlink(home.at("vault/gpg"), home.at(".gnupg")).unwrap();
+    let ran = home.moy("a x ~/vault");
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    has(&ran, "name one: moy a x ~/vault/zoo");
+    assert!(
+        !ran.out.contains("skip gpg") && !ran.out.contains("gpg/ (1"),
+        "{}",
+        ran.out
+    );
+    has(&ran, "gpg/ (private)");
 }
 
 #[test]

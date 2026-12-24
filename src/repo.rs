@@ -3,6 +3,7 @@
 use crate::cnfg;
 use crate::disk;
 use crate::term::{reason, Ui};
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -255,17 +256,18 @@ impl Repo {
         Package { links, ..package }
     }
 
-    /// Folders in the home folder where this package has files, without those of
-    /// many programs and without links.
+    /// Folders directly around these links, without those of many programs and
+    /// without links.
     fn folders(&self, ui: &Ui, links: &[&Link]) -> Vec<PathBuf> {
         let mut all: Vec<PathBuf> = Vec::new();
-        for rel in links.iter().flat_map(|l| folders_above(&l.rel)) {
-            let real = ui.home.join(&rel).canonicalize();
-            if is_shared(&rel) || all.contains(&rel) || real.ok() != Some(ui.real_home().join(&rel))
-            {
+        for rel in links.iter().filter_map(|l| l.rel.parent()) {
+            if rel.as_os_str().is_empty() || is_shared(rel) || all.iter().any(|f| f == rel) {
                 continue;
             }
-            all.push(rel);
+            let real = ui.home.join(rel).canonicalize();
+            if real.ok() == Some(ui.real_home().join(rel)) {
+                all.push(rel.into());
+            }
         }
         all
     }
@@ -273,55 +275,82 @@ impl Repo {
     /// Folders around these links that have something new, with the number of
     /// files and of folders directly in them. Only for a notice, so what
     /// cannot be read or asked is left out.
-    pub fn news(&self, ui: &Ui, shown: &[(&Package, Vec<&Link>)]) -> Vec<(PathBuf, usize, usize)> {
+    pub fn news(&self, ui: &Ui, links: &[&Link]) -> Vec<(PathBuf, usize, usize)> {
         let packages: Vec<PathBuf> = disk::entries(&self.root)
             .unwrap_or_default()
             .into_iter()
-            .map(|(_, path)| path)
+            .map(|(name, _)| name.into())
             .collect();
-        // (folder, path in the package, is it a folder)
-        let mut found: Vec<(PathBuf, PathBuf, bool)> = Vec::new();
-        let mut seen: Vec<PathBuf> = Vec::new();
-        for (package, links) in shown {
-            for folder in self.folders(ui, links) {
-                if seen.contains(&folder) {
-                    continue;
-                }
-                seen.push(folder.clone());
+        let in_package = |rel: &Path| {
+            let mut all = packages.iter();
+            all.any(|p| disk::exists(&self.root.join(p).join(rel)))
+        };
+        let good = |rel: &Path, path: &Path| {
+            let name = rel.file_name().unwrap_or_default();
+            !disk::is_backup(&name.to_string_lossy()) && !disk::is_private(rel, path)
+        };
+        let below = |dir: &Path, limit| {
+            let mut files = Vec::new();
+            disk::files_below(&ui.home, dir, &good, limit, &mut files);
+            files
+        };
+        self.folders(ui, links)
+            .into_iter()
+            .filter_map(|folder| {
+                let mut files = Vec::new();
+                let mut dirs = Vec::new();
                 for (name, path) in disk::entries(&ui.home.join(&folder)).unwrap_or_default() {
                     let rel = folder.join(&name);
                     let Ok(meta) = fs::symlink_metadata(&path) else {
                         continue;
                     };
-                    let dir = meta.is_dir();
-                    if name == ".DS_Store"
-                        || name == ".git"
-                        || disk::is_backup(&name.to_string_lossy())
-                        || !(dir || meta.is_file())
-                        || (dir && disk::entries(&path).is_ok_and(|e| e.is_empty()))
-                        || (!dir && disk::is_private(&rel, &path))
-                        || packages.iter().any(|p| disk::exists(&p.join(&rel)))
-                    {
+                    if name == ".DS_Store" || name == ".git" || in_package(&rel) {
                         continue;
+                    } else if meta.is_dir() {
+                        // One file is enough, and a cache may have thousands.
+                        dirs.extend(below(&rel, 1).pop().map(|first| (rel, first)));
+                    } else if meta.is_file() && good(&rel, &path) {
+                        files.push(rel);
                     }
-                    // With a slash at the end git knows that it is a folder.
-                    let rel = if dir { rel.join("") } else { rel };
-                    found.push((folder.clone(), Path::new(&package.name).join(rel), dir));
                 }
-            }
-        }
-        let names: Vec<PathBuf> = found.iter().map(|(_, name, _)| name.clone()).collect();
-        let ignored = self.ignored(&names).unwrap_or_default();
-        found.retain(|(_, name, _)| !ignored.contains(name));
-        seen.into_iter()
-            .filter_map(|folder| {
-                let count = |dirs| {
-                    let all = found.iter().filter(|(f, _, d)| *f == folder && *d == dirs);
-                    all.count()
-                };
-                let (files, dirs) = (count(false), count(true));
+                // The rules of every package with this folder count.
+                let owners: Vec<&PathBuf> = packages
+                    .iter()
+                    .filter(|p| self.root.join(p).join(&folder).is_dir())
+                    .collect();
+                let mut ask = files.clone();
+                ask.extend(dirs.iter().map(|(_, first)| first.clone()));
+                // With a slash at the end git knows that it is a folder.
+                ask.extend(dirs.iter().map(|(dir, _)| dir.join("")));
+                let ignored = self.ignored_by(&owners, &ask);
+                files.retain(|f| !ignored.contains(f));
+                dirs.retain(|(dir, first)| {
+                    if !ignored.contains(first) {
+                        return true;
+                    }
+                    if ignored.contains(dir) {
+                        return false;
+                    }
+                    let all = below(dir, usize::MAX);
+                    let ignored = self.ignored_by(&owners, &all);
+                    all.iter().any(|f| !ignored.contains(f))
+                });
+                let (files, dirs) = (files.len(), dirs.len());
                 (files + dirs > 0).then_some((folder, files, dirs))
             })
+            .collect()
+    }
+
+    /// Which of these paths below home does git ignore in one of the packages?
+    fn ignored_by(&self, packages: &[&PathBuf], rels: &[PathBuf]) -> HashSet<PathBuf> {
+        let names: Vec<PathBuf> = packages
+            .iter()
+            .flat_map(|p| rels.iter().map(|rel| p.join(rel)))
+            .collect();
+        let ignored = self.ignored(&names).unwrap_or_default();
+        ignored
+            .iter()
+            .map(|name| name.components().skip(1).collect())
             .collect()
     }
 

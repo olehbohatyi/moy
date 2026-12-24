@@ -20,7 +20,7 @@ Existing dotfile managers either do too much (templates, encryption, git branche
 
 1. **Keep it simple.** Four commands, one option.
 2. **Never lose a file.** Rename instead of delete, ask first, Enter is always the safe answer.
-3. **Know little about git.** `moy` works with a folder. How the folder got there is not its business. The only question it asks git is what to ignore when a folder is moved in.
+3. **Know little about git.** `moy` works with a folder. How the folder got there is not its business. The only question it asks git is what to ignore: when a folder is moved in, and when status looks for something new.
 4. **No bookkeeping.** The folder structure and the links are the whole state.
 5. **Even words.** See section 5.
 
@@ -153,8 +153,8 @@ found new in ~/.abc: 1 file, 1 folder
 ```
 
 - It is only a notice: no question, the same exit code. `moy a` does not show it and never adds something new on its own.
-- `moy` looks one level deep in the folders where the packages shown have files. Not in the home folder, and not in the folders of many programs in 7.2.
-- Not counted: links, backups, empty folders, private files, what is in any package, and what git ignores in the dotfiles folder.
+- `moy` looks in the folders where the packages shown have a file directly, and not in the folders above them. Not in the home folder, and not in the folders of many programs in 7.2.
+- Not counted: links, backups, private files, what is in any package, what git ignores in any package with this folder, and a folder that has nothing else in it.
 
 ### 8.2 Attach
 
@@ -186,7 +186,7 @@ Identical means the same size, bytes and executable bits. Dates are ignored.
 - Only in the system: copy into the package, compare, replace the original by a link.
 - A folder: list what is new, ask `okay` or `skip`, then move file by file. The folder stays. Only files directly in it are taken; a folder inside is one line, `skip   cache/ (150 files)`, and is added by its own path. The question lists up to 20 names per word, a dry run lists all.
 - Not taken from a folder, shown as `stay`: links, private files, a nested `.git`, and what git ignores in the dotfiles folder (`git check-ignore`).
-- `.gitignore` is read only here. An ignored file that is in a package gets its link.
+- `.gitignore` is read here and for the notice in 8.1. An ignored file that is in a package gets its link.
 - Only in the package: attach.
 - In both: the questions of 8.2.
 - Refused: paths outside home, the folders of many programs in 7.2, links, private files.

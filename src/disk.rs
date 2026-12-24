@@ -1,6 +1,7 @@
 //! File work. Everything that changes the disk is here.
 
 use crate::term::{reason, show};
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -123,8 +124,21 @@ pub fn news(system: &Path, package: &Path, rel: &Path, ignored: &Ignored) -> Res
             }
         } else if meta.is_dir() {
             let mut files = Vec::new();
-            files_below(system, package, &sub, &mut files);
-            inside.push((sub, files));
+            let private = Cell::new(false);
+            let good = |sub: &Path, path: &Path| {
+                if exists(&package.join(sub)) {
+                    return false;
+                }
+                let secret = is_private(&rel.join(sub), path);
+                private.set(private.get() || secret);
+                !secret
+            };
+            files_below(system, &sub, &good, usize::MAX, &mut files);
+            if files.is_empty() && private.get() {
+                out.stays.push((sub.join(""), "private"));
+            } else {
+                inside.push((sub, files));
+            }
         } else if !meta.is_file() {
             out.stays.push((sub, "not a file"));
         } else if exists(&ours) {
@@ -153,10 +167,20 @@ pub fn news(system: &Path, package: &Path, rel: &Path, ignored: &Ignored) -> Res
     Ok(out)
 }
 
-/// Files that are only in the system, at any depth. This is only for counting,
-/// so what cannot be read is left out.
-fn files_below(system: &Path, package: &Path, sub: &Path, out: &mut Vec<PathBuf>) {
-    for (name, path) in entries(&system.join(sub)).unwrap_or_default() {
+/// Files below `root/sub` that `good` accepts, at any depth, until there are
+/// `limit` of them. `good` gets the path below `root` and the full one. This is
+/// only for counting, so what cannot be read is left out.
+pub fn files_below(
+    root: &Path,
+    sub: &Path,
+    good: &dyn Fn(&Path, &Path) -> bool,
+    limit: usize,
+    out: &mut Vec<PathBuf>,
+) {
+    for (name, path) in entries(&root.join(sub)).unwrap_or_default() {
+        if out.len() >= limit {
+            return;
+        }
         let sub = sub.join(&name);
         let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
@@ -164,8 +188,8 @@ fn files_below(system: &Path, package: &Path, sub: &Path, out: &mut Vec<PathBuf>
         if name == ".DS_Store" || name == ".git" {
             continue;
         } else if meta.is_dir() {
-            files_below(system, package, &sub, out);
-        } else if meta.is_file() && !exists(&package.join(&sub)) {
+            files_below(root, &sub, good, limit, out);
+        } else if meta.is_file() && good(&sub, &path) {
             out.push(sub);
         }
     }

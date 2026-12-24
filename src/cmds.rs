@@ -193,10 +193,8 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
         _ => {}
     }
     if repo::all_shared() {
-        let links: Vec<(&Package, Vec<&Link>)> = shown
-            .iter()
-            .map(|(package, rows, _)| (*package, rows.iter().map(|(link, _)| *link).collect()))
-            .collect();
+        let rows = shown.iter().flat_map(|(_, rows, _)| rows);
+        let links: Vec<&Link> = rows.map(|(link, _)| *link).collect();
         for (i, (folder, files, folders)) in run.repo.news(ui, &links).into_iter().enumerate() {
             let what = match (files, folders) {
                 (n, 0) => count(n, "file"),
