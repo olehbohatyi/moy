@@ -549,7 +549,6 @@ fn refuses_to_take() {
     let home = Home::with(&[("zsh/.zshrc", "z")]);
     home.write(".config/nvim/init.lua", "n");
     home.write(".ssh/id_rsa", "key");
-    home.write(".ssh/work", "-----BEGIN OPENSSH PRIVATE KEY-----");
     home.write(".gnupg/gpg.conf", "g");
     home.write(".has/file", "f");
     fs::create_dir(home.at(".only")).unwrap();
@@ -558,9 +557,8 @@ fn refuses_to_take() {
     let before = home.snapshot();
     for (args, why) in [
         ("a x ~/.config", "shared by many"),
-        ("a x ~/.ssh/id_rsa", "private"),
-        ("a x ~/.ssh/work", "private"),
-        ("a x ~/.gnupg/gpg.conf", "private"),
+        ("a x ~/.ssh", "shared by many"),
+        ("a x ~/.gnupg", "shared by many"),
         ("a x ~/.only", "has no files to take"),
         ("a x ~/.link", "is a link"),
         ("a x ~/.nothing", "does not exist"),
@@ -667,15 +665,23 @@ fn takes_one_level_of_a_folder() {
 }
 
 #[test]
-fn private_keys_stay_when_a_folder_is_taken() {
+fn what_is_secret_is_up_to_the_user() {
     let home = Home::with(&[]);
+    let key = "-----BEGIN OPENSSH PRIVATE KEY-----";
+    home.write(".ssh/id_rsa", key);
     home.write(".ssh/work/config", "c");
-    home.write(".ssh/work/id_rsa", "key");
+    home.write(".ssh/work/id_rsa", key);
+    home.write(".gnupg/gpg.conf", "g");
+    for args in ["a ssh ~/.ssh/id_rsa", "a gpg ~/.gnupg/gpg.conf"] {
+        let ran = home.moy(args);
+        assert_eq!(ran.code, 0, "{args}: {}", ran.out);
+    }
+    assert!(home.is_link(".ssh/id_rsa") && home.is_link(".gnupg/gpg.conf"));
+    assert_eq!(home.read(".dotfiles/ssh/.ssh/id_rsa"), key);
     let ran = home.answer("a ssh ~/.ssh/work", "o\n");
     assert_eq!(ran.code, 0, "{}", ran.out);
-    has(&ran, "stay id_rsa (private)");
-    assert!(home.is_link(".ssh/work/config") && !home.is_link(".ssh/work/id_rsa"));
-    assert!(!home.exists(".dotfiles/ssh/.ssh/work/id_rsa"));
+    has(&ran, "here config id_rsa take 2 files");
+    assert!(home.is_link(".ssh/work/id_rsa"));
 }
 
 #[test]
@@ -820,36 +826,6 @@ fn never_takes_through_a_foreign_folder_link() {
     home.answer("c ~/.dotfiles", "b\n");
     assert!(!home.is_link("other/moy/moy.toml"));
     assert_eq!(home.read("other/moy/moy.toml"), "# mine");
-}
-
-#[test]
-fn private_keys_stay_wherever_their_folder_is() {
-    let home = Home::with(&[]);
-    home.write("vault/ssh/id_rsa", "key");
-    home.write("vault/ssh/config", "c");
-    home.write("vault/gpg/keys/one", "key");
-    symlink(home.at("vault/ssh"), home.at(".ssh")).unwrap();
-    symlink(home.at("vault/gpg"), home.at(".gnupg")).unwrap();
-    let before = home.snapshot();
-    // Inside ~/.ssh the current folder is the real one.
-    let ran = home.run_in(&home.at(".ssh"), "a ssh id_rsa", Some("o\n"));
-    assert_eq!(home.snapshot(), before, "{}", ran.out);
-    assert_eq!(ran.code, 1);
-    has(&ran, "~/vault/ssh/id_rsa is private");
-    let ran = home.run_in(&home.at(".gnupg"), "a gpg keys", Some("o\n"));
-    assert_eq!(home.snapshot(), before, "{}", ran.out);
-    has(&ran, "stay one (private)");
-
-    // Only counted from above, and still private from inside.
-    let ran = home.answer("a x ~/vault", "o\n");
-    has(&ran, "skip ssh/ (1 file) stay gpg/ (private)");
-    let ran = home.answer("a x ~/vault/ssh", "o\n");
-    has(&ran, "here config stay id_rsa (private)");
-    assert!(home.is_link("vault/ssh/config"));
-    assert_eq!(home.read("vault/ssh/id_rsa"), "key");
-    assert!(!home.is_link("vault/ssh/id_rsa") && !home.is_link("vault/gpg/keys/one"));
-    assert!(!home.exists(".dotfiles/x/vault/ssh/id_rsa"));
-    assert!(!home.exists(".dotfiles/x/vault/gpg"));
 }
 
 #[test]
@@ -1083,7 +1059,6 @@ fn a_folder_with_nothing_to_take_is_no_news() {
     home.write(".abc/finder/.DS_Store", "f");
     home.write(".abc/logs/deep/a.log", "l");
     home.write(".abc/old/a.back", "b");
-    home.write(".gnupg/one", "key");
     fs::create_dir_all(home.at(".abc/empty/deep")).unwrap();
     fs::create_dir(home.at(".abc/links")).unwrap();
     symlink("/tmp", home.at(".abc/links/tmp")).unwrap();
@@ -1134,23 +1109,6 @@ fn ignore_rules_of_all_packages_in_a_folder_count() {
         let ran = home.moy(command);
         assert!(!ran.out.contains("found new"), "{command}: {}", ran.out);
     }
-}
-
-#[test]
-fn private_files_are_not_counted() {
-    let home = Home::with(&[("x/.x", "x")]);
-    home.write("vault/gpg/one", "key");
-    home.write("vault/zoo/a", "a");
-    symlink(home.at("vault/gpg"), home.at(".gnupg")).unwrap();
-    let ran = home.moy("a x ~/vault");
-    assert_eq!(ran.code, 1, "{}", ran.out);
-    has(&ran, "name one: moy a x ~/vault/zoo");
-    assert!(
-        !ran.out.contains("skip gpg") && !ran.out.contains("gpg/ (1"),
-        "{}",
-        ran.out
-    );
-    has(&ran, "gpg/ (private)");
 }
 
 #[test]

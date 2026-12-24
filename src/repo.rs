@@ -285,10 +285,9 @@ impl Repo {
             let mut all = packages.iter();
             all.any(|p| disk::exists(&self.root.join(p).join(rel)))
         };
-        let good = |rel: &Path, path: &Path| {
+        let good = |rel: &Path| {
             let mut parts = rel.iter();
             !parts.any(|part| disk::is_backup(&part.to_string_lossy()))
-                && !disk::is_private(rel, path)
         };
         let below = |dir: &Path, limit| {
             let mut files = Vec::new();
@@ -310,7 +309,7 @@ impl Repo {
                     } else if meta.is_dir() {
                         // One file is enough, and a cache may have thousands.
                         dirs.extend(below(&rel, 1).pop().map(|first| (rel, first)));
-                    } else if meta.is_file() && good(&rel, &path) {
+                    } else if meta.is_file() && good(&rel) {
                         files.push(rel);
                     }
                 }

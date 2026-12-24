@@ -1,7 +1,6 @@
 //! File work. Everything that changes the disk is here.
 
 use crate::term::{reason, show};
-use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -106,7 +105,7 @@ pub type Ignored<'a> = dyn Fn(&[PathBuf]) -> Result<Vec<PathBuf>, String> + 'a;
 /// What is new in a folder of the system: its own files, and only a number for
 /// each folder inside. The number is left out if git ignores the folder, which
 /// `ignored` tells for files below `system`.
-pub fn news(system: &Path, package: &Path, rel: &Path, ignored: &Ignored) -> Result<Diff, String> {
+pub fn news(system: &Path, package: &Path, ignored: &Ignored) -> Result<Diff, String> {
     let mut out = Diff::default();
     let mut inside = Vec::new();
     for (name, path) in entries(system)? {
@@ -124,27 +123,13 @@ pub fn news(system: &Path, package: &Path, rel: &Path, ignored: &Ignored) -> Res
             }
         } else if meta.is_dir() {
             let mut files = Vec::new();
-            let private = Cell::new(false);
-            let good = |sub: &Path, path: &Path| {
-                if exists(&package.join(sub)) {
-                    return false;
-                }
-                let secret = is_private(&rel.join(sub), path);
-                private.set(private.get() || secret);
-                !secret
-            };
+            let good = |sub: &Path| !exists(&package.join(sub));
             files_below(system, &sub, &good, usize::MAX, &mut files);
-            if files.is_empty() && private.get() {
-                out.stays.push((sub.join(""), "private"));
-            } else {
-                inside.push((sub, files));
-            }
+            inside.push((sub, files));
         } else if !meta.is_file() {
             out.stays.push((sub, "not a file"));
         } else if exists(&ours) {
             continue;
-        } else if is_private(&rel.join(&sub), &path) {
-            out.stays.push((sub, "private"));
         } else {
             out.extra.push(sub);
         }
@@ -168,12 +153,12 @@ pub fn news(system: &Path, package: &Path, rel: &Path, ignored: &Ignored) -> Res
 }
 
 /// Files below `root/sub` that `good` accepts, at any depth, until there are
-/// `limit` of them. `good` gets the path below `root` and the full one. This is
-/// only for counting, so what cannot be read is left out.
+/// `limit` of them. `good` gets the path below `root`. This is only for
+/// counting, so what cannot be read is left out.
 pub fn files_below(
     root: &Path,
     sub: &Path,
-    good: &dyn Fn(&Path, &Path) -> bool,
+    good: &dyn Fn(&Path) -> bool,
     limit: usize,
     out: &mut Vec<PathBuf>,
 ) {
@@ -189,7 +174,7 @@ pub fn files_below(
             continue;
         } else if meta.is_dir() {
             files_below(root, &sub, good, limit, out);
-        } else if meta.is_file() && good(&sub, &path) {
+        } else if meta.is_file() && good(&sub) {
             out.push(sub);
         }
     }
@@ -197,15 +182,9 @@ pub fn files_below(
 
 /// deprecated: only for MOY_LIST=1, `news` has taken its place.
 ///
-/// `rel` is where the folder is below home; paths in the result are below it.
-pub fn diff(system: &Path, package: &Path, rel: &Path) -> Result<Diff, String> {
-    fn walk(
-        system: &Path,
-        package: &Path,
-        rel: &Path,
-        sub: &Path,
-        out: &mut Diff,
-    ) -> Result<(), String> {
+/// Paths in the result are below the folder.
+pub fn diff(system: &Path, package: &Path) -> Result<Diff, String> {
+    fn walk(system: &Path, package: &Path, sub: &Path, out: &mut Diff) -> Result<(), String> {
         for (name, path) in entries(&system.join(sub))? {
             let sub = sub.join(&name);
             let ours = package.join(&sub);
@@ -220,7 +199,7 @@ pub fn diff(system: &Path, package: &Path, rel: &Path) -> Result<Diff, String> {
                 if exists(&ours) && !ours.is_dir() {
                     out.differs.push(sub);
                 } else {
-                    walk(system, package, rel, &sub, out)?;
+                    walk(system, package, &sub, out)?;
                 }
             } else if !meta.is_file() {
                 out.stays.push((sub, "not a file"));
@@ -230,8 +209,6 @@ pub fn diff(system: &Path, package: &Path, rel: &Path) -> Result<Diff, String> {
                 } else {
                     out.differs.push(sub);
                 }
-            } else if is_private(&rel.join(&sub), &path) {
-                out.stays.push((sub, "private"));
             } else {
                 out.extra.push(sub);
             }
@@ -239,44 +216,8 @@ pub fn diff(system: &Path, package: &Path, rel: &Path) -> Result<Diff, String> {
         Ok(())
     }
     let mut out = Diff::default();
-    walk(system, package, rel, Path::new(""), &mut out)?;
+    walk(system, package, Path::new(""), &mut out)?;
     Ok(out)
-}
-
-/// Must this file never be taken into a package? `rel` is `path` below home.
-///
-/// It counts where the file really is: ~/.ssh may be a link, and then the same
-/// key has a second path that does not say .ssh.
-pub fn is_private(rel: &Path, path: &Path) -> bool {
-    let home = path.ancestors().nth(rel.components().count());
-    let real = path.parent().and_then(|dir| dir.canonicalize().ok());
-    let (Some(home), Some(real)) = (home, real) else {
-        // It cannot be checked, so it is not taken.
-        return true;
-    };
-    let inside = |name: &str| {
-        let secret = home.join(name);
-        rel.starts_with(name) || real.ancestors().any(|dir| same_inode(dir, &secret))
-    };
-    if inside(".gnupg") {
-        return true;
-    }
-    if !inside(".ssh") {
-        return false;
-    }
-    let name = rel.file_name().unwrap_or_default().to_string_lossy();
-    if name.starts_with("id_") && !name.ends_with(".pub") {
-        return true;
-    }
-    let mut head = Vec::new();
-    match File::open(path).and_then(|f| f.take(4096).read_to_end(&mut head)) {
-        Ok(_) => {
-            let head = String::from_utf8_lossy(&head);
-            head.contains("PRIVATE KEY") || head.starts_with("PuTTY-User-Key-File")
-        }
-        // It cannot be checked, so it is not taken.
-        Err(_) => true,
-    }
 }
 
 /// The first thing below `path` (or `path` itself) for which `bad` is true.
