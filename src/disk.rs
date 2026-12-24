@@ -142,12 +142,25 @@ pub fn diff(system: &Path, package: &Path, rel: &Path) -> Result<Diff, String> {
     Ok(out)
 }
 
-/// Must this file never be taken into a package? `rel` is below home.
+/// Must this file never be taken into a package? `rel` is `path` below home.
+///
+/// It counts where the file really is: ~/.ssh may be a link, and then the same
+/// key has a second path that does not say .ssh.
 pub fn is_private(rel: &Path, path: &Path) -> bool {
-    if rel.starts_with(".gnupg") {
+    let home = path.ancestors().nth(rel.components().count());
+    let real = path.parent().and_then(|dir| dir.canonicalize().ok());
+    let (Some(home), Some(real)) = (home, real) else {
+        // It cannot be checked, so it is not taken.
+        return true;
+    };
+    let inside = |name: &str| {
+        let secret = home.join(name);
+        rel.starts_with(name) || real.ancestors().any(|dir| same_inode(dir, &secret))
+    };
+    if inside(".gnupg") {
         return true;
     }
-    if !rel.starts_with(".ssh") {
+    if !inside(".ssh") {
         return false;
     }
     let name = rel.file_name().unwrap_or_default().to_string_lossy();

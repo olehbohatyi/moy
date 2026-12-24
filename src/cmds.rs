@@ -199,6 +199,7 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
     // First look, then ask, then work.
     let mut open = Vec::new();
     let mut blocked = Vec::new();
+    let mut folded = Vec::new();
     let mut stuck = false;
     for package in &packages {
         if run.warn_stray(package) {
@@ -212,13 +213,13 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
             }
             match state {
                 State::Attached { .. } => {}
-                State::Blocked(_) => {
-                    blocked.push((package, link));
-                    if ui.dry {
-                        run.row(&package.name, link, &state);
+                State::Blocked(_) => blocked.push((package, link)),
+                _ => {
+                    if let State::Folded(folder) = state {
+                        folded.push(folder);
                     }
+                    open.push((package, link));
                 }
-                _ => open.push((package, link)),
             }
         }
     }
@@ -226,6 +227,19 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
     if ui.dry {
         for (package, link) in &open {
             run.attach_link(&package.name, link);
+        }
+        for (package, link) in &blocked {
+            // Free as soon as the folder link above it becomes a folder.
+            let free = folded.iter().any(|folder| {
+                let sub = link.rel.strip_prefix(&folder.rel);
+                sub.is_ok_and(|sub| !disk::exists(&folder.source.join(sub)))
+            });
+            if free {
+                run.plan("attach", &package.name, link);
+            } else {
+                let state = run.repo.state(ui, link);
+                run.row(&package.name, link, &state);
+            }
         }
         ui.say(NO_CHANGE);
         return Ok(run.worst);

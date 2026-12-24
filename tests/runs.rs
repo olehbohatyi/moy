@@ -792,9 +792,56 @@ fn never_takes_through_a_foreign_folder_link() {
 }
 
 #[test]
+fn private_keys_stay_wherever_their_folder_is() {
+    let home = Home::with(&[]);
+    home.write("vault/ssh/id_rsa", "key");
+    home.write("vault/ssh/config", "c");
+    home.write("vault/gpg/keys/one", "key");
+    symlink(home.at("vault/ssh"), home.at(".ssh")).unwrap();
+    symlink(home.at("vault/gpg"), home.at(".gnupg")).unwrap();
+    let before = home.snapshot();
+    // Inside ~/.ssh the current folder is the real one.
+    let ran = home.run_in(&home.at(".ssh"), "a ssh id_rsa", Some("o\n"));
+    assert_eq!(home.snapshot(), before, "{}", ran.out);
+    assert_eq!(ran.code, 1);
+    has(&ran, "~/vault/ssh/id_rsa is private");
+    let ran = home.run_in(&home.at(".gnupg"), "a gpg keys", Some("o\n"));
+    assert_eq!(home.snapshot(), before, "{}", ran.out);
+    has(&ran, "stay one (private)");
+
+    let ran = home.answer("a x ~/vault", "o\n");
+    has(&ran, "stay gpg/keys/one (private) ssh/id_rsa (private)");
+    assert!(home.is_link("vault/ssh/config"));
+    assert_eq!(home.read("vault/ssh/id_rsa"), "key");
+    assert!(!home.is_link("vault/ssh/id_rsa") && !home.is_link("vault/gpg/keys/one"));
+    assert!(!home.exists(".dotfiles/x/vault/ssh/id_rsa"));
+    assert!(!home.exists(".dotfiles/x/vault/gpg"));
+}
+
+#[test]
+fn a_folder_link_behind_a_foreign_link_stays() {
+    let home = Home::with(&[("p/.foo/bar/f", "f")]);
+    fs::create_dir(home.at("other")).unwrap();
+    symlink(home.at(".dotfiles/p/.foo/bar"), home.at("other/bar")).unwrap();
+    symlink(home.at("other"), home.at(".foo")).unwrap();
+    let before = home.snapshot();
+    let ran = home.moy("a p");
+    assert_eq!(ran.code, 2, "{}", ran.out);
+    has(&ran, "~/.foo is a link to ~/other");
+    assert_eq!(home.snapshot(), before);
+}
+
+#[test]
 fn a_folder_link_in_the_way_of_another_package() {
     let home = Home::with(&[("aaa/.config/app/a", "a"), ("bbb/.config/app/b", "b")]);
     symlink(home.at(".dotfiles/aaa/.config/app"), home.at(".config/app")).unwrap();
+    // The dry run says the same as the real one.
+    let ran = home.moy("a --dry-run");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(
+        &ran,
+        "aaa attach ~/.config/app/a bbb attach ~/.config/app/b nothing changed yet",
+    );
     let ran = home.all("");
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert!(home.is_link(".config/app/a") && home.is_link(".config/app/b"));
