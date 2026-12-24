@@ -1,0 +1,312 @@
+# PRD: moy
+
+| | |
+|---|---|
+| Status | v0.1.0 implemented, not released |
+| Date | 2026-12-24 |
+| Owner | Oleh Bohatyi |
+| Replaces | PRD `dots`, draft v0.1 |
+
+## 1. Summary
+
+`moy` is a small command-line tool that links config files from one folder into the home folder. It has four commands: attach, detach, status, config. It is the companion of the package manager `boy`: `boy i nvim` installs the program, `moy a nvim` attaches its config.
+
+## 2. Problem
+
+Existing dotfile managers either do too much (templates, encryption, git branches, profiles) or lack basic safety such as a dry run. Setting up a new computer should take a minute and never cost a file.
+
+## 3. Principles
+
+1. **Keep it simple.** Four commands, one option.
+2. **Never lose a file.** Rename instead of delete, ask first, Enter is always the safe answer.
+3. **Know nothing about git.** `moy` works with a folder. How the folder got there is not its business.
+4. **No bookkeeping.** The folder structure and the links are the whole state.
+5. **Even words.** See section 5.
+
+## 4. Not in scope
+
+Git commands, templates, encryption, profiles, `.gitignore` handling, installing programs, Windows.
+
+## 5. Language
+
+All output is in small letters, except names of the user's files.
+
+| Where | Length | Words |
+|---|---|---|
+| Commands | 6 | `attach` `detach` `status` `config` |
+| Dry run | 6 | `attach` `detach` `choose` |
+| States | 8 | `attached` `detached` `conflict` |
+| Answers | 4 | `okay` `skip` `back` `take` `undo` `redo` |
+| Comparing folders | 4 | `same` `diff` `here` `stay` |
+
+Every line of the help has 19 characters when the folder is `~/.dotfiles` and the version has five:
+
+```
+stable: moy @ 0.1.0
+folder: ~/.dotfiles
+
+moy a [name] attach
+moy d [name] detach
+moy s [name] status
+moy c [path] config
+
+moy a / d --dry-run
+```
+
+## 6. Commands
+
+| Command | Does |
+|---|---|
+| `moy` | help with version and folder |
+| `moy a` | status, one question, then attach all packages |
+| `moy a [name]` | attach one package, without the general question |
+| `moy a [name] [path]` | move a config from the system into the package, and attach it. Only in the README, not in the help |
+| `moy d` | status, one question, then detach everything including moy |
+| `moy d [name]` | detach one package, without the general question |
+| `moy s [name]` | status of all, or of what matches in package name or path |
+| `moy c [path]` | configure the folder, or show it |
+
+The full words work too. `--dry-run` works with `a`, `d` and `c`; `s` only reads anyway. There is no `--help` and no `--version`.
+
+Exit codes: `0` as asked, `1` error, `2` something was left alone (a conflict, or a question answered with `skip`).
+
+## 7. The dotfiles folder
+
+### 7.1 Layout
+
+Every folder in the root is a package, except names that start with a dot. Files in the root are ignored. Take the path in the system and replace `~` by `~/.dotfiles/<package>`:
+
+| In the system | In the folder |
+|---|---|
+| `~/.zshrc` | `~/.dotfiles/zsh/.zshrc` |
+| `~/.config/nvim` | `~/.dotfiles/nvim/.config/nvim` |
+| `~/.config/starship.toml` | `~/.dotfiles/starship/.config/starship.toml` |
+| `~/.abc` | `~/.dotfiles/abc/.abc` |
+
+### 7.2 What gets a link
+
+- A file gets a link.
+- A folder gets one link as a whole.
+- Shared folders are never linked, only their content: `.config`, `.config/systemd`, `.config/systemd/user`, `.local`, `.local/bin`, `.local/lib`, `.local/share`, `.local/share/applications`, `.local/state`, `.ssh`, `.gnupg`, `Library`, and in it `Application Support`, `Fonts`, `LaunchAgents`, `Preferences`.
+- `.git` and `.DS_Store` in a package are ignored.
+- Links are absolute.
+
+### 7.3 First run
+
+`moy` is configured when `~/.config/moy` leads to `<folder>/moy/.config/moy`. That link also tells where the folder is; the path is written nowhere.
+
+Without it, any command is a first run:
+
+| Situation | `moy` |
+|---|---|
+| `~/.dotfiles` exists | asks `config ~/.dotfiles?`; after `okay` the command goes on |
+| it does not exist | says so and points to `moy c` |
+| dry run, or nobody to ask | points to `moy c` |
+
+No other folder name is looked for.
+
+### 7.4 `moy c`
+
+| Situation | `moy c` | `moy c [path]` |
+|---|---|---|
+| not configured | asks about the current folder | uses the path without a question |
+| the path does not exist | | asks `create <path>?` |
+| configured | shows the folder | the same folder: shows it; another: error, points to `moy d` |
+
+Configuring creates the package `moy` with a commented `moy.toml` if it is missing, and attaches only this package. A `moy.toml` that is only in the system is moved into the package. The home folder, and any folder above it, is refused.
+
+## 8. Behavior
+
+### 8.1 Status
+
+One line per link: package, state, path. `moy` itself is last.
+
+```
+nvim   attached   ~/.config/nvim
+zsh    detached   ~/.zshrc
+tmux   conflict   ~/.tmux.conf -> ~/other/tmux.conf
+moy    attached   ~/.config/moy
+```
+
+An arrow shows where a foreign link leads. Other reasons are in brackets.
+
+### 8.2 Attach
+
+`moy a` shows the status, then asks once. Nothing is asked if everything is attached.
+
+```
+attach all of them?
+[o] okay   [s] skip
+```
+
+Then, or directly with a name:
+
+| At the target | Action |
+|---|---|
+| nothing | create the link, and missing parent folders |
+| the right link | nothing |
+| identical file or folder | replace by the link, without a question |
+| different file, or a foreign link | ask `back`, `skip` |
+| different folder | show `same`, `diff`, `here`, `stay`; ask `back`, `take`, `skip` |
+| impossible (parent is not a folder, target contains the dotfiles folder, and so on) | show as conflict, change nothing |
+
+`skip` affects one path, the rest goes on. `take` is offered only if there is something to take.
+
+Identical means the same size, bytes and executable bits. Dates are ignored. Folders must have the same names and identical files.
+
+A question lists up to 20 names per word. A dry run lists all.
+
+### 8.3 Move in: `moy a [name] [path]`
+
+- Only in the system: copy into the package, compare, replace the original by a link.
+- Only in the package: attach.
+- In both: the questions of 8.2.
+- Refused: paths outside home, shared folders as a whole, a path inside a folder that is attached as a whole, links, folders that contain links, private files.
+
+### 8.4 Detach
+
+`moy d` shows what is attached and where conflicts are, then asks:
+
+```
+detach all and moy?
+your files are safe
+moy will start anew
+[o] okay   [s] skip
+```
+
+- Only links that lead into the dotfiles folder are removed. Anything else is left alone.
+- The files stay in the dotfiles folder.
+- If a backup exists, `moy` asks `undo` or `skip`. `undo` brings back the newest one. This also works later, when the link is already gone.
+- `moy` itself goes last. The next run is a first run.
+
+### 8.5 Dry run
+
+Same order as the real run, no questions, ends with `nothing changed yet`.
+
+```
+nvim   attach   ~/.config/nvim
+abc    choose   ~/.abc
+                same   3 files
+                diff   config.toml
+                here   dark.toml
+                back / take / skip
+
+nothing changed yet
+```
+
+### 8.6 Answers
+
+| Answer | Meaning | Default |
+|---|---|---|
+| `okay` | yes | |
+| `skip` | leave alone | everywhere except failures |
+| `back` | rename to `.back`, then attach | |
+| `take` | copy the `here` files into the package, then `back` | |
+| `undo` | bring back what was there | failures |
+| `redo` | try again | |
+
+The first letter is enough. Enter, end of input, or no terminal give the default. `MOY_STDIN=1` reads answers from standard input.
+
+### 8.7 Backups
+
+`<name>.back`, then `.back.2`, `.back.3`. A backup is never overwritten. The highest number is the newest.
+
+### 8.8 Failures
+
+Before anything is renamed, `moy` creates and removes a test link in the same folder, so missing rights or a full disk show up first. If a step fails, it gives the reason and asks `redo` or `undo`. If undo fails too, it says where the file is.
+
+### 8.9 Never taken into the folder
+
+- Private keys in `.ssh`, and everything in `.gnupg`.
+- Links and special files.
+- With `take`, a nested `.git`.
+
+With `take` these show up as `stay` and end up in the backup. A link found inside the dotfiles folder is reported, and its package is not attached.
+
+### 8.10 Settings
+
+`~/.config/moy/moy.toml` has one optional table:
+
+```toml
+[skip]
+macos = ["i3"]
+linux = ["aerospace"]
+```
+
+Skipped packages are not attached and not shown, unless they are attached already. Detach still works. Anything unknown in the file is an error with a line number.
+
+## 9. Technical
+
+- Rust, edition 2021, no third-party crates.
+- `main.rs` arguments, `commands.rs` the commands, `repo.rs` folder, packages and states, `files.rs` changes on disk, `config.rs` `moy.toml`, `ui.rs` output and questions.
+- Unit tests next to the code. `tests/cli.rs` runs the real binary in a temporary home folder.
+- The code supports macOS and Linux; tests run on both.
+- The release has one binary: macOS on Intel, built for 10.12 and later.
+- The version is set only in `Cargo.toml`. A release fails if the tag does not match it.
+
+## 10. Known limits
+
+- If a file is deleted from a package while attached, its dead link stays behind.
+- If a program creates a link inside its attached config folder, the package is reported until the link is removed.
+- Two packages with the same target conflict with each other.
+- The `.ssh` key check looks at file names and the first 4 KB. There is no check for secrets elsewhere.
+
+## 11. Success criteria
+
+1. New computer: with `~/.dotfiles` in place, `moy a` attaches everything in one run.
+2. A second `moy a` changes nothing.
+3. After `back`, then `moy d` and `undo`, the original files are in place.
+4. A dry run leaves the disk untouched.
+
+## 12. Work plan
+
+One milestone per heading, one issue per row.
+
+### M1 Core (code in this archive)
+
+| Task | Done when | Status |
+|---|---|---|
+| Packages and links | 7.1, 7.2 | done |
+| First run and config | 7.3, 7.4 | done |
+| Attach, detach, status | 8.1, 8.2, 8.4 | done |
+| Move in | 8.3 | done |
+| Dry run | 8.5 | done |
+| Answers, backups, failures | 8.6, 8.7, 8.8 | done |
+| Settings | 8.10 | done |
+
+### M2 Repository
+
+| Task | Done when |
+|---|---|
+| Create the GitHub repository | Code is on `main` |
+| Choose a license | `LICENSE` exists and `Cargo.toml` names it |
+| Get CI green | Tests pass on Ubuntu and macOS |
+
+### M3 Real use
+
+| Task | Done when |
+|---|---|
+| Move own dotfiles to the layout in 7.1 | `moy s` shows every package |
+| Use on the Intel Mac | Attach, conflict, take and detach tried by hand |
+| Set up a clean computer | Criterion 1 holds |
+
+### M4 Release
+
+| Task | Done when |
+|---|---|
+| Match the archive name with what `boy` expects | `boy` finds `moy-x86_64-apple-darwin.tar.gz` |
+| Tag `v0.1.0` | The release has the archive and `SHA256SUMS` |
+| Install through `boy` | `boy i moy` works on the Intel Mac |
+
+### Later, if needed
+
+| Idea | Note |
+|---|---|
+| Switch to another folder with `moy c [path]` | Today: `moy d`, then `moy c [path]` |
+| Binaries for Linux and Apple Silicon | Turn the release job into a matrix |
+| Find dead links left by deleted files | Only if it happens in real use |
+
+## 13. Open questions
+
+1. License.
+2. Publish on crates.io, or GitHub Releases only? The name `moy` looked free on 2026-12-24, which needs a second check.
