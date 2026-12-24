@@ -93,7 +93,7 @@ pub struct Diff {
     pub differs: Vec<PathBuf>,
     /// Only in the system, and may be taken into the package.
     pub extra: Vec<PathBuf>,
-    /// Only in the system, and never taken: links, keys, a nested .git.
+    /// Only in the system, and never taken: links, a nested .git.
     pub stays: Vec<(PathBuf, &'static str)>,
     /// Folders inside, and how many new files they have.
     pub skips: Vec<(PathBuf, usize)>,

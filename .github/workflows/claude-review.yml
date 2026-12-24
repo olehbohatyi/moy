@@ -63,8 +63,8 @@ jobs:
               changes nothing on disk.
             - Links: shared folders are never linked as a whole; detach removes only links that
               lead into the dotfiles folder; nothing works through a link into that folder.
-            - Private files: keys in `.ssh`, everything in `.gnupg` and links are never taken
-              into the dotfiles folder.
+            - Links are never taken into the dotfiles folder. Secrets are up to the user: moy
+              has no check for them on purpose.
             - Correctness: bugs, error handling, edge cases in paths, exit codes 0, 1 and 2.
             - The rules in the PRD: output in small letters, paths in home shown with `~`, word
               lengths of section 5, no third-party crates, four-letter names for `.rs` files.
