@@ -618,7 +618,7 @@ fn detach_everything() {
     assert_eq!(ran.code, 0, "{}", ran.out);
     has(
         &ran,
-        "detach all and moy? your files are safe moy will start anew [o] okay [s] skip",
+        "detach all and moy? all stays in folder moy will start anew [o] okay [s] skip",
     );
     for path in [".zshrc", ".config/nvim", ".config/moy"] {
         assert!(!home.exists(path), "{path}");
@@ -654,6 +654,41 @@ fn status_rows_and_filter() {
     has(&home.moy("s gitconf"), "git conflict");
     assert_eq!(home.moy("s nothing").code, 1);
     assert_eq!(home.snapshot(), before);
+}
+
+#[test]
+fn identical_is_not_a_conflict() {
+    let home = Home::with(&[
+        ("abc/.abc/x", "same"),
+        ("abc/.abc/sub/y", "same"),
+        ("zsh/.zshrc", "same"),
+    ]);
+    home.write(".abc/x", "same");
+    home.write(".abc/sub/y", "same");
+    home.write(".zshrc", "same");
+    let before = home.snapshot();
+
+    // Status and dry run agree: there is nothing to decide.
+    let ran = home.moy("s");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "abc detached ~/.abc zsh detached ~/.zshrc");
+    let ran = home.moy("a --dry-run");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "abc attach ~/.abc zsh attach ~/.zshrc");
+    let ran = home.answer("a", "s\n");
+    has(&ran, "abc detached ~/.abc zsh detached ~/.zshrc");
+
+    // Detach lists only what is attached or in conflict.
+    let ran = home.answer("d", "s\n");
+    assert!(!ran.out.contains("~/.abc") && !ran.out.contains("~/.zshrc"));
+    assert_eq!(home.snapshot(), before);
+
+    // Any difference is a conflict again.
+    home.write(".zshrc", "diff");
+    home.write(".abc/sub/z", "more");
+    let ran = home.moy("s");
+    assert_eq!(ran.code, 2, "{}", ran.out);
+    has(&ran, "abc conflict ~/.abc zsh conflict ~/.zshrc");
 }
 
 // ----------------------------------------------------------------- dry run

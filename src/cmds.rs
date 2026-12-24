@@ -349,6 +349,7 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
             let state = run.repo.state(ui, link);
             match state {
                 State::Detached => continue,
+                _ if is_identical(link, &state) => continue,
                 State::Attached { own: true } => open.push((package, link)),
                 _ => {}
             }
@@ -360,7 +361,7 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
     // Conflicts are not ours, so they do not count here.
     run.worst = Outcome::Good;
     if !ui.dry {
-        ui.say("\ndetach all and moy?\nyour files are safe\nmoy will start anew");
+        ui.say("\ndetach all and moy?\nall stays in folder\nmoy will start anew");
         if ui.ask(&["okay", "skip"], "skip") == "skip" {
             return Ok(Outcome::Left);
         }
@@ -387,6 +388,13 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
         ui.say("moy will start anew");
     }
     Ok(run.worst)
+}
+
+/// Not attached, but the same content is there. Nothing to decide: attach
+/// replaces it by the link without a question.
+fn is_identical(link: &Link, state: &State) -> bool {
+    matches!(state, State::File | State::Folder)
+        && disk::same(&link.source, &link.target).unwrap_or(false)
 }
 
 fn is_name(name: &str) -> bool {
@@ -428,6 +436,7 @@ impl<'a> Run<'a> {
         let (word, path) = match state {
             State::Detached => ("detached", path),
             State::Attached { .. } => ("attached", path),
+            _ if is_identical(link, state) => ("detached", path),
             State::File | State::Folder => ("conflict", path),
             State::Foreign(to) => ("conflict", format!("{path} -> {}", self.ui.show(to))),
             State::Blocked(why) => ("conflict", format!("{path} ({why})")),
@@ -544,9 +553,7 @@ impl<'a> Run<'a> {
                 });
                 self.finish(done, package, link);
             }
-            State::File | State::Folder
-                if disk::same(&link.source, &link.target).unwrap_or(false) =>
-            {
+            _ if is_identical(link, &state) => {
                 if ui.dry {
                     return self.plan("attach", package, link);
                 }

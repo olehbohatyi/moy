@@ -129,7 +129,15 @@ tmux   conflict   ~/.tmux.conf -> ~/other/tmux.conf
 moy    attached   ~/.config/moy
 ```
 
+| State | Meaning |
+|---|---|
+| `attached` | the link is there |
+| `detached` | nothing is there, or an identical file or folder: attach needs no question |
+| `conflict` | something else is there, and the user has to decide |
+
 An arrow shows where a foreign link leads. Other reasons are in brackets.
+
+Status compares contents to find what is identical, so it can take longer with large folders.
 
 ### 8.2 Attach
 
@@ -170,13 +178,13 @@ A question lists up to 20 names per word. A dry run lists all.
 
 ```
 detach all and moy?
-your files are safe
+all stays in folder
 moy will start anew
 [o] okay   [s] skip
 ```
 
 - Only links that lead into the dotfiles folder are removed. Anything else is left alone.
-- The files stay in the dotfiles folder.
+- The files stay in the dotfiles folder. A config without a backup is then only there, so its program has no config until the next attach.
 - If a backup exists, `moy` asks `undo` or `skip`. `undo` brings back the newest one. This also works later, when the link is already gone.
 - `moy` itself goes last. The next run is a first run.
 
@@ -292,17 +300,18 @@ One milestone per heading, one issue per row, in this order.
 
 | # | Task | Done when | How |
 |---|---|---|---|
-| 5 | Move own dotfiles to the layout in 7.1 | `moy s` shows every package | manual |
+| 5 | Try the layout in 7.1 with made-up configs in temporary folders | `moy s` shows every package | manual |
 | 6 | Use on the Intel Mac | Attach, conflict, take and detach tried by hand | manual |
-| 7 | Set up a clean computer | Criterion 1 in section 11 holds | manual |
+| 7 | Make status and detach say what really happens | `moy s` and `moy a --dry-run` agree on identical files, `moy d` says that all stays in the folder | pull request |
+| 8 | Set up a clean computer | Criterion 1 in section 11 holds | manual |
 
 ### M4 Release
 
 | # | Task | Done when | How |
 |---|---|---|---|
-| 8 | Match the archive name with what `boy` expects | `boy` finds the archive of the release | pull request, if needed |
-| 9 | Release `v0.1.0` | The release has the archive and `SHA256SUMS` | tag |
-| 10 | Install through `boy` | `boy i moy` works on the Intel Mac | in `boy`, if needed |
+| 9 | Match the archive name with what `boy` expects | `boy` finds the archive of the release | pull request, if needed |
+| 10 | Release `v0.1.0` | The release has the archive and `SHA256SUMS` | tag |
+| 11 | Install through `boy` | `boy i moy` works on the Intel Mac | in `boy`, if needed |
 
 ### Later, if needed
 
