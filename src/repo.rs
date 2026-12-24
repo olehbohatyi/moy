@@ -212,7 +212,7 @@ impl Repo {
         for link in &mut package.links {
             // Without its own link moy would not find the folder again.
             let own = name == "moy" && link.rel == Path::new(OWN).join(TOML);
-            link.ignored = !own && ignored.contains(&link.rel);
+            link.ignored |= !own && ignored.contains(&link.rel);
         }
         Ok(package)
     }
@@ -451,11 +451,9 @@ fn collect(ui: &Ui, dir: &Path, rel: &Path, package: &mut Package) -> Result<(),
         if name == ".git" || name == ".DS_Store" {
             continue;
         }
-        if all_shared() && rule::is_rules(&name) {
-            if name == rule::NAME {
-                package.rules.dirs.push(rel.into());
-            }
-            continue;
+        let rules = all_shared() && rule::is_rules(&name);
+        if rules && name == rule::NAME {
+            package.rules.dirs.push(rel.into());
         }
         let rel = rel.join(&name);
         let meta = fs::symlink_metadata(&source)
@@ -464,7 +462,8 @@ fn collect(ui: &Ui, dir: &Path, rel: &Path, package: &mut Package) -> Result<(),
             collect(ui, dir, &rel, package)?;
         } else if meta.is_dir() || meta.is_file() {
             package.links.push(Link {
-                ignored: false,
+                // No config, but a link made by an earlier version is worth a line.
+                ignored: rules,
                 target: ui.home.join(&rel),
                 rel,
                 source,

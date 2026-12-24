@@ -91,7 +91,7 @@ Every folder in the root is a package, except names that start with a dot. Files
 - Every folder is shared: `moy` goes inside and never links the folder itself. Missing folders are created. What a program writes there stays out of the dotfiles folder.
 - There is no exception, not even for `moy` itself.
 - Some folders belong to many programs. They are not moved in as a whole, and stay when they are empty: `.config`, `.config/systemd`, `.config/systemd/user`, `.local`, `.local/bin`, `.local/lib`, `.local/share`, `.local/share/applications`, `.local/state`, `.ssh`, `.gnupg`, `Library`, and in it `Application Support`, `Fonts`, `LaunchAgents`, `Preferences`.
-- `.git`, `.DS_Store`, `.gitignore` and `.moyignore` in a package are never linked.
+- `.git`, `.DS_Store`, `.gitignore` and `.moyignore` in a package are never linked. A link of the last two that an earlier version made is shown until it is detached.
 - Links are absolute.
 
 `.moyignore` lists what `moy` leaves alone, in the syntax of `.gitignore`. It lies in a package and counts for its folder and everything below; the nearest one wins.

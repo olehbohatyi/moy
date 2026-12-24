@@ -463,7 +463,7 @@ fn take_folder(
         run.describe(&diff).iter().for_each(|line| ui.say(line));
     }
     for link in &known {
-        run.attach_link(name, link);
+        run.attach_listed(name, link);
     }
     for sub in std::mem::take(&mut diff.extra) {
         let link = run.repo.link(ui, name, &folder.rel.join(sub));

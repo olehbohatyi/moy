@@ -147,7 +147,7 @@ linux = ["aerospace"]
 - After `moy d` your configs stay in the dotfiles folder. Unless `undo` brings back a `.back`, a program has no config until you attach it again.
 - `moy` does not look for secrets. Check for keys and passwords before you add files, above all if your dotfiles are public.
 - `moy` finds your dotfiles folder through the link `~/.config/moy/moy.toml`. Edit the file in `~/.dotfiles`: an editor that replaces files would replace the link.
-- `.gitignore` is only for git. `moy` does not read it and never links it.
+- `.gitignore` is only for git. `moy` does not read it and never links it. For rules of your own that count everywhere, use `~/.config/git/ignore`: git reads it by default, and `moy` links it like any config.
 - The dotfiles folder holds only files. A package with a link inside is reported and not attached.
 - `moy d` also removes the folders it leaves empty.
 - Detach a package before you delete files from it. Otherwise a dead link stays behind, and `moy` no longer knows about it.

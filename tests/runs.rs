@@ -1217,6 +1217,46 @@ fn ignore_rules_of_all_packages_in_a_folder_count() {
 }
 
 #[test]
+fn naming_an_old_folder_link_leaves_out_what_is_ignored() {
+    for path in ["~/.ammonite", "~/.ammonite/sub"] {
+        let home = Home::with(&[
+            ("amm/.ammonite/a.sc", "a"),
+            ("amm/.ammonite/history", "h"),
+            ("amm/.ammonite/sub/b.sc", "b"),
+            ("amm/.ammonite/sub/history", "h"),
+        ]);
+        ignore(&home, "amm/.ammonite", "history\n");
+        symlink(home.at(".dotfiles/amm/.ammonite"), home.at(".ammonite")).unwrap();
+        let ran = home.moy(&format!("a amm {path} --dry-run"));
+        assert!(!ran.out.contains("history"), "{path}: {}", ran.out);
+        let ran = home.answer(&format!("a amm {path}"), "o\n");
+        assert_eq!(ran.code, 0, "{path}: {}", ran.out);
+        assert!(home.is_link(".ammonite/sub/b.sc") && !home.is_link(".ammonite"));
+        assert!(!home.exists(".ammonite/history") && !home.exists(".ammonite/sub/history"));
+    }
+}
+
+#[test]
+fn an_old_link_of_gitignore_can_be_detached() {
+    let prepare = || {
+        let home = Home::with(&[("git/.gitignore", "*.log\n"), ("git/.gitconfig", "g")]);
+        home.all("");
+        assert!(!home.exists(".gitignore"));
+        // As 0.1.0 made it.
+        symlink(home.at(".dotfiles/git/.gitignore"), home.at(".gitignore")).unwrap();
+        home
+    };
+    for (args, answers) in [("d git", ""), ("d", "o\n")] {
+        let home = prepare();
+        has(&home.moy("s"), "git attached ~/.gitignore");
+        let ran = home.answer(args, answers);
+        assert_eq!(ran.code, 0, "{args}: {}", ran.out);
+        assert!(!home.is_link(".gitignore"), "{args}");
+        assert_eq!(home.read(".dotfiles/git/.gitignore"), "*.log\n");
+    }
+}
+
+#[test]
 fn detaches_one_file() {
     let home = Home::with(&[("zsh/.zshrc", "mine"), ("zsh/.config/zsh/one", "1")]);
     home.write(".zshrc", "old");
