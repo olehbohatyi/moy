@@ -154,7 +154,7 @@ found new in ~/.abc: 1 file, 1 folder
 
 - It is only a notice: no question, the same exit code. `moy a` does not show it and never adds something new on its own.
 - `moy` looks in the folders where the packages shown have a file directly, and not in the folders above them. Not in the home folder, and not in the folders of many programs in 7.2.
-- Not counted: links, backups, private files, what is in any package, what git ignores in any package with this folder, and a folder that has nothing else in it.
+- Not counted: links, backups, what is in any package, what git ignores in any package with this folder, and a folder that has nothing else in it.
 
 ### 8.2 Attach
 
@@ -185,11 +185,11 @@ Identical means the same size, bytes and executable bits. Dates are ignored.
 
 - Only in the system: copy into the package, compare, replace the original by a link.
 - A folder: list what is new, ask `okay` or `skip`, then move file by file. The folder stays. Only files directly in it are taken; a folder inside is one line, `skip   cache/ (150 files)`, and is added by its own path. The question lists up to 20 names per word, a dry run lists all.
-- Not taken from a folder, shown as `stay`: links, private files, a nested `.git`, and what git ignores in the dotfiles folder (`git check-ignore`).
+- Not taken from a folder, shown as `stay`: links, a nested `.git`, and what git ignores in the dotfiles folder (`git check-ignore`).
 - `.gitignore` is read here and for the notice in 8.1. An ignored file that is in a package gets its link.
 - Only in the package: attach.
 - In both: the questions of 8.2.
-- Refused: paths outside home, the folders of many programs in 7.2, links, private files.
+- Refused: paths outside home, the folders of many programs in 7.2, links.
 
 ### 8.4 Detach
 
@@ -242,7 +242,6 @@ Before anything is renamed, `moy` creates and removes a test link in the same fo
 
 ### 8.9 Never taken into the folder
 
-- Private keys in `.ssh`, and everything in `.gnupg`.
 - Links and special files.
 - A nested `.git`, when a folder is moved in.
 
@@ -284,7 +283,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 - When a folder link becomes a folder, everything in the package gets a link, also a cache that a program has written there.
 - Backups of whole folders made by 0.1.0 are only offered while the folder link is still there.
 - Two packages with the same target conflict with each other.
-- The `.ssh` key check looks at file names and the first 4 KB. There is no check for secrets elsewhere.
+- There is no check for secrets. The user decides what goes into the dotfiles folder.
 
 ## 11. Success criteria
 
@@ -343,6 +342,7 @@ One milestone per heading, one issue per row, in this order.
 |---|---|---|---|
 | 12 | Link only files, every folder is shared | New files in `~/.ammonite` stay out of the dotfiles folder, folder links of 0.1.0 are converted, the old way works with `MOY_LIST=1` | pull request |
 | 13 | Make status and moving a folder in easier to read | Old folder links are one line, a folder is taken one level deep, `moy s` tells what is new, the first column fits | pull request |
+| 14 | Remove the private key check | A key is a file like any other, `.ssh` and `.gnupg` stay shared folders | pull request |
 
 ### Later, if needed
 

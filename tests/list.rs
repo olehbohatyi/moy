@@ -547,8 +547,6 @@ fn refuses_to_take() {
     let home = Home::with(&[("zsh/.zshrc", "z")]);
     home.write(".config/nvim/init.lua", "n");
     home.write(".ssh/id_rsa", "key");
-    home.write(".ssh/work", "-----BEGIN OPENSSH PRIVATE KEY-----");
-    home.write(".gnupg/gpg.conf", "g");
     home.write(".has/file", "f");
     symlink("file", home.at(".has/link")).unwrap();
     symlink("file", home.at(".link")).unwrap();
@@ -556,9 +554,7 @@ fn refuses_to_take() {
     for (args, why) in [
         ("a x ~/.config", "shared by many"),
         ("a x ~/.config/nvim/init.lua", "use: moy a x ~/.config/nvim"),
-        ("a x ~/.ssh/id_rsa", "private"),
-        ("a x ~/.ssh/work", "private"),
-        ("a x ~/.gnupg/gpg.conf", "private"),
+        ("a x ~/.ssh", "shared by many"),
         ("a x ~/.has", "~/.has/link is not a plain file"),
         ("a x ~/.link", "is a link"),
         ("a x ~/.nothing", "does not exist"),

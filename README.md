@@ -88,7 +88,7 @@ take 1 file into ~/.dotfiles/abc/.abc?
 [o] okay   [s] skip
 ```
 
-These stay where they are: files that git ignores in your dotfiles, links, private keys and a nested `.git`. If a program keeps its own files directly in the folder, add yours one by one, or list the others in `~/.dotfiles/.gitignore`.
+These stay where they are: files that git ignores in your dotfiles, links and a nested `.git`. If a program keeps its own files directly in the folder, add yours one by one, or list the others in `~/.dotfiles/.gitignore`.
 
 ## Coming from 0.1.0
 
@@ -125,7 +125,7 @@ linux = ["aerospace"]
 
 - Your files are not lost: what is in the way becomes `.back`. Only something identical to the file in the package is replaced without a question.
 - After `moy d` your configs stay in the dotfiles folder. Unless `undo` brings back a `.back`, a program has no config until you attach it again.
-- Private keys in `~/.ssh` and everything in `~/.gnupg` are never taken. Other secrets are up to you: read the list before you take a folder.
+- `moy` does not look for secrets. Check for keys and passwords before you add files, above all if your dotfiles are public.
 - `moy` finds your dotfiles folder through the link `~/.config/moy/moy.toml`. Edit the file in `~/.dotfiles`: an editor that replaces files would replace the link.
 - `.gitignore` matters when you move a folder in, and for what `moy s` calls new. A file that is in a package always gets its link.
 - The dotfiles folder holds only files. A package with a link inside is reported and not attached.

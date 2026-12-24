@@ -386,7 +386,7 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
 
 /// Move the files directly in a folder into the package, one by one. Folders
 /// inside are only counted: the user names them to add them. The folder stays,
-/// and so does what git ignores, links, private keys and a nested .git.
+/// and so does what git ignores, links and a nested .git.
 fn take_folder(
     ui: &Ui,
     repo: Repo,
@@ -414,7 +414,7 @@ fn take_folder(
             let subs = ignored.iter().filter_map(|f| f.strip_prefix(&below).ok());
             Ok(subs.map(PathBuf::from).collect())
         };
-        diff = disk::news(&folder.target, &folder.source, &folder.rel, &ignored)?;
+        diff = disk::news(&folder.target, &folder.source, &ignored)?;
     }
 
     let mut run = Run::new(ui, repo, &[Package::empty(name)]);
@@ -458,7 +458,7 @@ fn take_folder(
     Ok(run.worst)
 }
 
-/// Links, sockets and private keys do not belong into the dotfiles folder.
+/// Links and sockets do not belong into the dotfiles folder.
 fn check_can_take(ui: &Ui, link: &Link) -> Result<(), String> {
     if let Some(odd) = disk::find(&link.target, &|_, m| !m.is_dir() && !m.is_file()) {
         return Err(format!(
@@ -466,19 +466,7 @@ fn check_can_take(ui: &Ui, link: &Link) -> Result<(), String> {
             ui.show(&odd)
         ));
     }
-    let private = disk::find(&link.target, &|path, meta| {
-        meta.is_file()
-            && path
-                .strip_prefix(&ui.home)
-                .is_ok_and(|rel| disk::is_private(rel, path))
-    });
-    match private {
-        Some(key) => Err(format!(
-            "{} is private, moy does not take it",
-            ui.show(&key)
-        )),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 // ------------------------------------------------------------------- detach
@@ -789,7 +777,7 @@ impl<'a> Run<'a> {
         let mut extra = Vec::new();
         let mut about = Vec::new();
         if matches!(state, State::Folder) && link.source.is_dir() {
-            match disk::diff(&link.target, &link.source, &link.rel) {
+            match disk::diff(&link.target, &link.source) {
                 Ok(diff) => {
                     about = self.describe(&diff);
                     extra = diff.extra;
