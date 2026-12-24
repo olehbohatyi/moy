@@ -125,3 +125,7 @@ cargo build --release
 ```
 
 The program is `target/release/moy`. Put it in a folder on your `PATH`.
+
+## License
+
+[MIT](LICENSE)
