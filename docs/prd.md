@@ -89,6 +89,7 @@ Every folder in the root is a package, except names that start with a dot. Files
 - A file gets a link.
 - A folder gets one link as a whole.
 - Shared folders are never linked, only their content: `.config`, `.config/systemd`, `.config/systemd/user`, `.local`, `.local/bin`, `.local/lib`, `.local/share`, `.local/share/applications`, `.local/state`, `.ssh`, `.gnupg`, `Library`, and in it `Application Support`, `Fonts`, `LaunchAgents`, `Preferences`.
+- From v0.2.0, `[open]` in `moy.toml` adds more of them (section 8.10).
 - `.git` and `.DS_Store` in a package are ignored.
 - Links are absolute.
 
@@ -163,7 +164,7 @@ Then, or directly with a name:
 
 Identical means the same size, bytes and executable bits. Dates are ignored. Folders must have the same names and identical files.
 
-A question lists up to 20 names per word. A dry run lists all.
+A question lists up to 20 names per word. A dry run lists all. From v0.2.0, a folder that exists only at the target is one line with the number of its files: `here   cache/ (154 files)`.
 
 ### 8.3 Move in: `moy a [name] [path]`
 
@@ -244,6 +245,25 @@ linux = ["aerospace"]
 
 Skipped packages are not attached and not shown, unless they are attached already. Detach still works. Anything unknown in the file is an error with a line number.
 
+#### Open folders (planned for v0.2.0)
+
+Some programs write caches and history next to their config. If such a folder is linked as a whole, all of that lands in the dotfiles folder. A second optional table names the folders to leave in place:
+
+```toml
+[open]
+dirs = [".ammonite", "Library/Application Support/Code/User"]
+```
+
+- An open folder is never linked. `moy` goes inside and links only what the package holds, as in `~/.config`. New files of the program stay in the home folder.
+- A path is exact and below the home folder: no patterns, no `~`, no `/` at the start, no `..`. `.config/moy` cannot be open.
+- The folders above an open folder are open too.
+- A subfolder of an open folder is linked as a whole, unless it is listed too.
+- `moy a [name] [path]` refuses an open folder itself, and takes a file inside it.
+- A folder that was linked as a whole before it was opened is a conflict that names the way out: `moy d [name]`. Detach removes that link, the next attach links the files. What the program has written into the package by then stays there, to be deleted by hand.
+- `moy` 0.1.0 does not know the table and stops with an error.
+
+There are no ignore patterns: they would hide such files, but the program would still write them into the dotfiles folder.
+
 ## 9. Technical
 
 - Rust, edition 2021, no third-party crates.
@@ -313,6 +333,12 @@ One milestone per heading, one issue per row, in this order.
 | 9 | Match the archive name with what `boy` expects | `boy` finds the archive of the release | pull request, if needed |
 | 10 | Release `v0.1.0` | The release has the archive and `SHA256SUMS` | tag |
 | 11 | Install through `boy` | `boy i moy` works on the Intel Mac | in `boy`, if needed |
+
+### M5 Open folders (v0.2.0)
+
+| # | Task | Done when | How |
+|---|---|---|---|
+| 12 | Add `[open]` to `moy.toml`, show a folder that is only at the target as one line | With `.ammonite` open, only the files of the package are linked, and new files stay out of the dotfiles folder | pull request |
 
 ### Later, if needed
 
