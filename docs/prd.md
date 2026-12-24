@@ -184,7 +184,7 @@ moy will start anew
 ```
 
 - Only links that lead into the dotfiles folder are removed. Anything else is left alone.
-- The files stay in the dotfiles folder. A config without a backup is then only there, so its program has no config until the next attach.
+- The files stay in the dotfiles folder. Unless `undo` brings back a backup, a program has no config until the next attach.
 - If a backup exists, `moy` asks `undo` or `skip`. `undo` brings back the newest one. This also works later, when the link is already gone.
 - `moy` itself goes last. The next run is a first run.
 

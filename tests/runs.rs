@@ -681,6 +681,9 @@ fn identical_is_not_a_conflict() {
     // Detach lists only what is attached or in conflict.
     let ran = home.answer("d", "s\n");
     assert!(!ran.out.contains("~/.abc") && !ran.out.contains("~/.zshrc"));
+    let ran = home.moy("d zsh");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.out.trim(), "zsh   detached   ~/.zshrc");
     assert_eq!(home.snapshot(), before);
 
     // Any difference is a conflict again.

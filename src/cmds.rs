@@ -678,6 +678,13 @@ impl<'a> Run<'a> {
                 true
             }
             State::Detached => false,
+            // Nothing to detach, and no free place for a backup.
+            _ if is_identical(link, &state) => {
+                if !ui.dry {
+                    self.finish(true, package, link);
+                }
+                return;
+            }
             _ => {
                 self.row(package, link, &state);
                 self.note(Outcome::Left);

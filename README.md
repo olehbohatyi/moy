@@ -110,7 +110,7 @@ linux = ["aerospace"]
 ## Good to know
 
 - Your files are not lost: what is in the way becomes `.back`. Only something identical to the file or folder in the package is replaced without a question.
-- After `moy d` your configs stay in the dotfiles folder. A config without a `.back` is then only there, and its program has no config until you attach it again.
+- After `moy d` your configs stay in the dotfiles folder. Unless `undo` brings back a `.back`, a program has no config until you attach it again.
 - Private keys in `~/.ssh` and everything in `~/.gnupg` are never taken. Other secrets are up to you: read the `here` list before `take`.
 - A program that writes into its own config folder now writes into `~/.dotfiles`. Use `.gitignore` for what you do not want to commit.
 - The dotfiles folder holds only files. A package with a link inside is reported and not attached.
