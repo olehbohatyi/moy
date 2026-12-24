@@ -4,7 +4,7 @@ A small dotfiles manager. Your configs live in one folder, `moy` links them into
 
 ```
 $ moy
-stable: moy @ 0.1.0
+stable: moy @ 0.1.1
 folder: ~/.dotfiles
 
 moy a [name] attach
@@ -30,7 +30,8 @@ moy c [path]        config
 |---|---|
 | `moy a` | show the status, ask, then attach all packages |
 | `moy a zsh` | attach one package |
-| `moy a zsh ~/.zshrc` | move a config from the system into a package, and attach it |
+| `moy a zsh ~/.zshrc` | move a file from the system into a package, and attach it |
+| `moy a nvim ~/.config/nvim` | the same for all files of a folder |
 | `moy d` | show the status, ask, then detach everything, moy too |
 | `moy d zsh` | detach one package |
 | `moy s` | show all packages |
@@ -46,11 +47,13 @@ Every folder inside `~/.dotfiles` is a package, and the paths in a package repea
 
 ```
 ~/.dotfiles/zsh/.zshrc                       ~/.zshrc
-~/.dotfiles/nvim/.config/nvim                ~/.config/nvim
+~/.dotfiles/nvim/.config/nvim/init.lua       ~/.config/nvim/init.lua
 ~/.dotfiles/starship/.config/starship.toml   ~/.config/starship.toml
 ```
 
-Files get a link each. A folder gets one link as a whole. Folders shared by many programs, like `~/.config`, `~/.local` and `~/.ssh`, are never linked themselves, only what is inside.
+Every file in a package gets its own link. Folders are never linked: `moy` creates them in your home if they are missing, and links the files inside. So what a program writes next to its config, like a cache, stays out of `~/.dotfiles`.
+
+A new file in `~/.config/nvim` is not in your dotfiles by itself. Add it with `moy a nvim ~/.config/nvim/new.lua`.
 
 ## A new computer
 
@@ -69,29 +72,24 @@ moy a nvim ~/.config/nvim
 
 `moy` creates the folder, moves the configs into it and leaves links in their place.
 
+For a folder it lists the files first and asks. These stay where they are: files that git ignores in your dotfiles, links, private keys and a nested `.git`. A folder with a cache needs a `.gitignore` in `~/.dotfiles` first, or you add its files one by one.
+
+## Coming from 0.1.0
+
+`moy` 0.1.0 and GNU Stow link whole folders. The next `moy a` turns such a link into a normal folder with a link for each file. Everything in the package gets a link then, so first delete from the package what a program has written into it.
+
 ## When something is already there
 
 ```
-~/.abc already exists
-same   1 file
-diff   config.toml
-here   themes/dark.toml
-[b] back   [t] take   [s] skip
+~/.zshrc already exists
+[b] back   [s] skip
 ```
-
-| Word | Meaning |
-|---|---|
-| `same` | the same in both places |
-| `diff` | different content |
-| `here` | only here on this computer, `take` can take it |
-| `stay` | never taken: links, private keys, a nested `.git` |
 
 | Answer | Meaning |
 |---|---|
 | `okay` | yes |
 | `skip` | leave it alone |
 | `back` | rename the old one to `.back`, then attach |
-| `take` | copy the `here` files into the package, then `back` |
 | `undo` | bring back a `.back`, or put things back after a failure |
 | `redo` | try again after a failure |
 
@@ -109,11 +107,13 @@ linux = ["aerospace"]
 
 ## Good to know
 
-- Your files are not lost: what is in the way becomes `.back`. Only something identical to the file or folder in the package is replaced without a question.
+- Your files are not lost: what is in the way becomes `.back`. Only something identical to the file in the package is replaced without a question.
 - After `moy d` your configs stay in the dotfiles folder. Unless `undo` brings back a `.back`, a program has no config until you attach it again.
-- Private keys in `~/.ssh` and everything in `~/.gnupg` are never taken. Other secrets are up to you: read the `here` list before `take`.
-- A program that writes into its own config folder now writes into `~/.dotfiles`. Use `.gitignore` for what you do not want to commit.
+- Private keys in `~/.ssh` and everything in `~/.gnupg` are never taken. Other secrets are up to you: read the list before you take a folder.
+- `moy` finds your dotfiles folder through the link `~/.config/moy/moy.toml`. Edit the file in `~/.dotfiles`: an editor that replaces files would replace the link.
+- `.gitignore` matters only when you move a folder in. A file that is in a package always gets its link.
 - The dotfiles folder holds only files. A package with a link inside is reported and not attached.
+- `moy d` also removes the folders it leaves empty.
 - Detach a package before you delete files from it. Otherwise a dead link stays behind, and `moy` no longer knows about it.
 - Exit codes: `0` fine, `1` error, `2` something was left alone.
 
