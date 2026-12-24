@@ -618,7 +618,7 @@ fn detach_everything() {
     assert_eq!(ran.code, 0, "{}", ran.out);
     has(
         &ran,
-        "detach all and moy? all stays in folder moy will start anew [o] okay [s] skip",
+        "detach all and moy? your files are safe moy will start anew [o] okay [s] skip",
     );
     for path in [".zshrc", ".config/nvim", ".config/moy"] {
         assert!(!home.exists(path), "{path}");

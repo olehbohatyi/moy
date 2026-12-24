@@ -361,7 +361,7 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
     // Conflicts are not ours, so they do not count here.
     run.worst = Outcome::Good;
     if !ui.dry {
-        ui.say("\ndetach all and moy?\nall stays in folder\nmoy will start anew");
+        ui.say("\ndetach all and moy?\nyour files are safe\nmoy will start anew");
         if ui.ask(&["okay", "skip"], "skip") == "skip" {
             return Ok(Outcome::Left);
         }

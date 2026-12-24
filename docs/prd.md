@@ -178,7 +178,7 @@ A question lists up to 20 names per word. A dry run lists all.
 
 ```
 detach all and moy?
-all stays in folder
+your files are safe
 moy will start anew
 [o] okay   [s] skip
 ```
@@ -302,7 +302,7 @@ One milestone per heading, one issue per row, in this order.
 |---|---|---|---|
 | 5 | Try the layout in 7.1 with made-up configs in temporary folders | `moy s` shows every package | manual |
 | 6 | Use on the Intel Mac | Attach, conflict, take and detach tried by hand | manual |
-| 7 | Make status and detach say what really happens | `moy s` and `moy a --dry-run` agree on identical files, `moy d` says that all stays in the folder | pull request |
+| 7 | Make status and detach say what really happens | `moy s` and `moy a --dry-run` agree on identical files, the README says what `moy d` leaves behind | pull request |
 | 8 | Set up a clean computer | Criterion 1 in section 11 holds | manual |
 
 ### M4 Release
