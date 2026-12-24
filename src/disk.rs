@@ -293,6 +293,54 @@ pub fn make_link(source: &Path, link: &Path) -> Result<(), String> {
     std::os::unix::fs::symlink(source, link).map_err(|e| at(link, e))
 }
 
+/// Make a folder that will be used as `name`, and what is missing above it.
+fn make_folder(dir: &Path, name: &Path) -> Result<(), String> {
+    // ssh and gpg want their folders closed to others.
+    let secret = name
+        .components()
+        .any(|c| c.as_os_str() == ".ssh" || c.as_os_str() == ".gnupg");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(if secret { 0o700 } else { 0o777 })
+        .create(dir)
+        .map_err(|e| at(dir, e))
+}
+
+/// Replace the link of a whole folder by a normal folder with these links in
+/// it: (path below the folder, source). It is built next to the old link, so
+/// that a failure on the way changes nothing.
+pub fn unfold(folder: &Path, links: &[(PathBuf, PathBuf)]) -> Result<(), String> {
+    let dir = folder.parent().ok_or("no parent folder")?;
+    let fresh = dir.join(format!(".moy-fresh-{}", std::process::id()));
+    if exists(&fresh) {
+        return Err(format!("{} already exists", show(&fresh)));
+    }
+    let old = fs::read_link(folder).map_err(|e| at(folder, e))?;
+    let build = || {
+        make_folder(&fresh, folder)?;
+        for (sub, source) in links {
+            let link = fresh.join(sub);
+            let above = link.parent().ok_or("no parent folder")?;
+            make_folder(above, &folder.join(sub))?;
+            make_link(source, &link)?;
+        }
+        remove_link(folder)?;
+        fs::rename(&fresh, folder).map_err(|e| {
+            let why = at(folder, e);
+            match make_link(&old, folder) {
+                Ok(()) => why,
+                Err(e) => format!("{why}\nthe link is gone: {e}"),
+            }
+        })
+    };
+    let done = build();
+    if done.is_err() && exists(&fresh) {
+        // Only links and folders made just now.
+        remove(&fresh)?;
+    }
+    done
+}
+
 /// Put a link at `link`. What is there now goes to `aside` first.
 pub fn place(
     source: &Path,
@@ -303,13 +351,7 @@ pub fn place(
 ) -> Result<(), String> {
     let dir = link.parent().ok_or("no parent folder")?;
     if !exists(dir) {
-        // ssh and gpg want their folders closed to others.
-        let secret = dir.ends_with(".ssh") || dir.ends_with(".gnupg");
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(if secret { 0o700 } else { 0o777 })
-            .create(dir)
-            .map_err(|e| at(dir, e))?;
+        make_folder(dir, dir)?;
     }
     if let Some(aside) = aside {
         // Try a link next to it first: no rights or no space shows up here,

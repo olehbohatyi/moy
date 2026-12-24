@@ -1,0 +1,803 @@
+//! deprecated: the tests of moy 0.1.0, where a folder gets one link as a whole.
+//! They run with MOY_LIST=1 and go away together with that code.
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+struct Home(PathBuf);
+
+struct Ran {
+    code: i32,
+    out: String,
+}
+
+impl Home {
+    /// An empty home folder.
+    fn bare() -> Home {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("moy-test-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        Home(dir.canonicalize().unwrap())
+    }
+
+    /// With ~/.dotfiles and these files in it, and moy configured.
+    fn with(files: &[(&str, &str)]) -> Home {
+        let home = Home::fresh(files);
+        let ran = home.moy("c ~/.dotfiles");
+        assert_eq!(ran.code, 0, "{}", ran.out);
+        home
+    }
+
+    /// The same, before the first run.
+    fn fresh(files: &[(&str, &str)]) -> Home {
+        let home = Home::bare();
+        fs::create_dir(home.at(".dotfiles")).unwrap();
+        for (path, text) in files {
+            home.write(&format!(".dotfiles/{path}"), text);
+        }
+        home
+    }
+
+    fn at(&self, path: &str) -> PathBuf {
+        self.0.join(path)
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.at(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.at(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        fs::symlink_metadata(self.at(path)).is_ok()
+    }
+
+    fn is_link(&self, path: &str) -> bool {
+        self.at(path).is_symlink()
+    }
+
+    fn moy(&self, args: &str) -> Ran {
+        self.run(args, None)
+    }
+
+    /// Attach everything, then give these answers.
+    fn all(&self, answers: &str) -> Ran {
+        self.answer("a", &format!("okay\n{answers}"))
+    }
+
+    /// Give these answers, one per line.
+    fn answer(&self, args: &str, answers: &str) -> Ran {
+        self.run(args, Some(answers))
+    }
+
+    fn run(&self, args: &str, answers: Option<&str>) -> Ran {
+        self.run_in(&self.0, args, answers)
+    }
+
+    fn run_in(&self, folder: &Path, args: &str, answers: Option<&str>) -> Ran {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_moy"));
+        command
+            .args(args.split_whitespace())
+            .env("HOME", &self.0)
+            .env_remove("MOY_STDIN")
+            .env("MOY_LIST", "1")
+            .current_dir(folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if answers.is_some() {
+            command.env("MOY_STDIN", "1");
+        }
+        let mut child = command.spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let _ = stdin.write_all(answers.unwrap_or("").as_bytes());
+        drop(stdin);
+        let done = child.wait_with_output().unwrap();
+        let out = String::from_utf8_lossy(&done.stdout) + String::from_utf8_lossy(&done.stderr);
+        assert!(!out.contains("panicked"), "{out}");
+        // moy writes in small letters. The tests use no others in file names it shows.
+        assert!(!out.chars().any(char::is_uppercase), "{out}");
+        Ran {
+            code: done.status.code().unwrap(),
+            out: out.into_owned(),
+        }
+    }
+
+    /// Everything on disk: path, kind, rights, content.
+    fn snapshot(&self) -> Vec<String> {
+        fn walk(dir: &Path, all: &mut Vec<String>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                let meta = fs::symlink_metadata(&path).unwrap();
+                let what = if meta.is_symlink() {
+                    format!("-> {}", fs::read_link(&path).unwrap().display())
+                } else if meta.is_dir() {
+                    walk(&path, all);
+                    "folder".into()
+                } else {
+                    fs::read_to_string(&path).unwrap()
+                };
+                let mode = meta.permissions().mode();
+                all.push(format!("{} {mode:o} {what}", path.display()));
+            }
+        }
+        let mut all = Vec::new();
+        walk(&self.0, &mut all);
+        all.sort();
+        all
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn has(ran: &Ran, text: &str) {
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat(&ran.out).contains(&flat(text)),
+        "no {text:?} in:\n{}",
+        ran.out
+    );
+}
+
+// ----------------------------------------------------------- help and config
+
+#[test]
+fn help_is_one_block() {
+    let home = Home::with(&[]);
+    let version = env!("CARGO_PKG_VERSION");
+    let help = home.moy("").out;
+    let expected = [
+        &format!("stable: moy @ {version}"),
+        "folder: ~/.dotfiles",
+        "",
+        "moy a [name] attach",
+        "moy d [name] detach",
+        "moy s [name] status",
+        "moy c [path] config",
+        "",
+        "moy a / d --dry-run",
+    ];
+    assert_eq!(help.lines().collect::<Vec<_>>(), expected);
+    if version.len() == 5 {
+        assert!(help.lines().all(|l| l.is_empty() || l.len() == 19));
+    }
+}
+
+#[test]
+fn first_run() {
+    // Whatever the command, moy offers ~/.dotfiles.
+    let home = Home::fresh(&[("zsh/.zshrc", "z")]);
+    let before = home.snapshot();
+    for args in ["", "a", "s", "d", "a zsh"] {
+        let ran = home.answer(args, "\n");
+        assert_eq!(ran.code, 1);
+        has(&ran, "config ~/.dotfiles? [o] okay [s] skip");
+        has(&ran, "run moy c in your dotfiles folder, or moy c [path]");
+        assert_eq!(home.moy(args).code, 1);
+        assert_eq!(home.snapshot(), before, "{args}");
+    }
+    // After okay the command goes on.
+    let ran = home.answer("s", "o\n");
+    has(&ran, "zsh detached ~/.zshrc");
+    assert!(home.is_link(".config/moy") && !home.exists(".zshrc"));
+    assert!(!home.moy("s").out.contains("config ~/.dotfiles?"));
+
+    // No ~/.dotfiles: ~/.dots is not looked for.
+    let home = Home::bare();
+    home.write(".dots/zsh/.zshrc", "z");
+    let ran = home.answer("s", "o\n");
+    assert_eq!(ran.code, 1);
+    has(&ran, "there is no ~/.dotfiles");
+}
+
+#[test]
+fn config_elsewhere() {
+    let home = Home::bare();
+    home.write("work/conf/zsh/.zshrc", "z");
+
+    // Not home itself: every folder in it would be a package.
+    for path in ["~", "/", "~/work/conf/zsh/.zshrc"] {
+        assert_eq!(home.moy(&format!("c {path}")).code, 1, "{path}");
+    }
+    assert_eq!(home.answer("c", "o\n").code, 1);
+    assert!(!home.exists("moy"));
+
+    assert_eq!(home.moy("c ~/work/conf").code, 0);
+    assert_eq!(home.all("").code, 0);
+    assert_eq!(home.read(".zshrc"), "z");
+    assert_eq!(home.moy("c").out, "folder: ~/work/conf\n");
+    assert_eq!(home.moy("c ~/work/conf").code, 0);
+    has(&home.moy("c ~/work"), "run moy d first");
+
+    // A new folder is only made after okay.
+    let home = Home::bare();
+    assert_eq!(home.answer("c ~/new", "\n").code, 2);
+    assert!(!home.exists("new"));
+    let ran = home.answer("config ~/new", "o\n");
+    has(&ran, "create ~/new?");
+    assert_eq!(ran.code, 0);
+    assert!(home.exists("new/moy/.config/moy/moy.toml"));
+}
+
+#[test]
+fn config_in_the_current_folder() {
+    let home = Home::fresh(&[("zsh/.zshrc", "z")]);
+    let folder = home.at(".dotfiles");
+    let ran = home.run_in(&folder, "c", Some("\n"));
+    assert!(ran
+        .out
+        .starts_with("config ~/.dotfiles?\n[o] okay   [s] skip\n"));
+    assert!(!home.exists(".config"));
+    assert_eq!(home.run_in(&folder, "c", Some("o\n")).code, 0);
+    assert!(home.is_link(".config/moy"));
+}
+
+#[test]
+fn config_after_the_folder_was_moved() {
+    let home = Home::with(&[("zsh/.zshrc", "z")]);
+    fs::rename(home.at(".dotfiles"), home.at("moved")).unwrap();
+    has(&home.moy("s"), "there is no ~/.dotfiles");
+    assert_eq!(home.moy("c ~/moved").code, 0);
+    has(&home.moy(""), "folder: ~/moved");
+}
+
+#[test]
+fn a_moy_toml_in_the_system_is_kept() {
+    let home = Home::fresh(&[("i3/.i3", "i")]);
+    let toml = "[skip]\nmacos = [\"i3\"]\nlinux = [\"i3\"]\n";
+    home.write(".config/moy/moy.toml", toml);
+    assert_eq!(home.moy("c ~/.dotfiles").code, 0);
+    assert_eq!(home.read(".dotfiles/moy/.config/moy/moy.toml"), toml);
+    assert!(!home.moy("s").out.contains("i3"));
+}
+
+#[test]
+fn a_user_called_moy() {
+    let base = Home::bare();
+    let home = Home(base.at("moy"));
+    home.write(".dotfiles/zsh/.zshrc", "z");
+    home.write(".config/moy/moy.toml", "");
+    has(&home.moy("s"), "moy has no config yet");
+}
+
+// ------------------------------------------------------------------- attach
+
+#[test]
+fn new_computer() {
+    let home = Home::with(&[
+        ("zsh/.zshrc", "z"),
+        ("zsh/.zshenv", "e"),
+        ("nvim/.config/nvim/init.lua", "n"),
+        ("starship/.config/starship.toml", "s"),
+        ("abc/.abc/one/two", "2"),
+        ("README.md", "not a package"),
+        (".git/config", "not a package"),
+    ]);
+    let ran = home.answer("a", "okay\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "zsh detached ~/.zshrc");
+    has(&ran, "attach all of them? [o] okay [s] skip");
+    has(&ran, "zsh attached ~/.zshrc");
+    for path in [
+        ".zshrc",
+        ".zshenv",
+        ".config/nvim",
+        ".config/starship.toml",
+        ".abc",
+        ".config/moy",
+    ] {
+        assert!(home.is_link(path), "{path}");
+    }
+    assert!(!home.is_link(".config"));
+    assert_eq!(home.read(".config/nvim/init.lua"), "n");
+    assert!(!home.exists("README.md") && !home.exists(".git"));
+
+    // Again: nothing to ask, nothing changes.
+    let before = home.snapshot();
+    let ran = home.moy("a");
+    assert_eq!(ran.code, 0);
+    assert!(!ran.out.contains("attach all"));
+    assert_eq!(home.snapshot(), before);
+}
+
+#[test]
+fn attach_all_needs_okay() {
+    let home = Home::with(&[("zsh/.zshrc", "z")]);
+    let before = home.snapshot();
+    for ran in [
+        home.moy("a"),
+        home.answer("a", "\n"),
+        home.answer("a", "skip\n"),
+    ] {
+        assert_eq!(ran.code, 2);
+        assert_eq!(home.snapshot(), before);
+    }
+}
+
+#[test]
+fn one_package_only() {
+    let home = Home::with(&[("zsh/.zshrc", "z"), ("git/.gitconfig", "g")]);
+    let ran = home.moy("attach zsh/");
+    assert_eq!(ran.code, 0);
+    assert_eq!(ran.out, "zsh   attached   ~/.zshrc\n");
+    assert!(home.is_link(".zshrc") && !home.exists(".gitconfig"));
+    let ran = home.moy("a nope");
+    assert_eq!(ran.code, 1);
+    has(&ran, "no package nope");
+    assert_eq!(home.moy("a ../x").code, 1);
+}
+
+#[test]
+fn conflict_with_a_file() {
+    let home = Home::with(&[("zsh/.zshrc", "mine"), ("zsh/.zshenv", "e")]);
+    home.write(".zshrc", "old");
+
+    // Nobody to ask, Enter, and skip all leave the file, but attach the rest.
+    for ran in [home.moy("a zsh"), home.all("\n"), home.all("skip\n")] {
+        assert_eq!(ran.code, 2, "{}", ran.out);
+        assert_eq!(home.read(".zshrc"), "old");
+        assert!(!home.is_link(".zshrc") && home.is_link(".zshenv"));
+    }
+    let ran = home.answer("a zsh", "what\nb\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "~/.zshrc already exists [b] back [s] skip");
+    has(&ran, "please answer back, skip");
+    has(&ran, "the old one is ~/.zshrc.back");
+    assert_eq!(home.read(".zshrc"), "mine");
+    assert_eq!(home.read(".zshrc.back"), "old");
+}
+
+#[test]
+fn backups_are_never_overwritten() {
+    let home = Home::with(&[("zsh/.zshrc", "mine")]);
+    home.write(".zshrc", "second");
+    home.write(".zshrc.back", "first");
+    assert_eq!(home.all("back\n").code, 0);
+    assert_eq!(home.read(".zshrc.back"), "first");
+    assert_eq!(home.read(".zshrc.back.2"), "second");
+}
+
+#[test]
+fn same_content_needs_no_question() {
+    let home = Home::with(&[("zsh/.zshrc", "same"), ("abc/.abc/x", "same")]);
+    home.write(".zshrc", "same");
+    home.write(".abc/x", "same");
+    let ran = home.all("");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(home.is_link(".zshrc") && home.is_link(".abc"));
+    assert!(!home.exists(".zshrc.back") && !home.exists(".abc.back"));
+}
+
+#[test]
+fn conflict_with_a_folder() {
+    let prepare = || {
+        let home = Home::with(&[("abc/.abc/config", "mine"), ("abc/.abc/both", "b")]);
+        home.write(".abc/config", "old");
+        home.write(".abc/both", "b");
+        home.write(".abc/themes/dark", "d");
+        home.write(".abc/.git/head", "h");
+        symlink("/tmp", home.at(".abc/link")).unwrap();
+        home
+    };
+
+    let home = prepare();
+    let ran = home.all("t\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(
+        &ran,
+        "same 1 file diff config here themes/dark stay .git (git data) link (link)",
+    );
+    has(&ran, "[b] back [t] take [s] skip");
+    assert_eq!(home.read(".dotfiles/abc/.abc/themes/dark"), "d");
+    assert_eq!(home.read(".abc/themes/dark"), "d");
+    assert_eq!(home.read(".abc/config"), "mine");
+    assert_eq!(home.read(".abc.back/config"), "old");
+    assert!(!home.exists(".dotfiles/abc/.abc/link") && home.exists(".abc.back/link"));
+    assert!(!home.exists(".dotfiles/abc/.abc/.git") && home.exists(".abc.back/.git"));
+
+    let home = prepare();
+    assert_eq!(home.all("b\n").code, 0);
+    assert!(!home.exists(".abc/themes") && home.exists(".abc.back/themes/dark"));
+}
+
+#[test]
+fn foreign_link() {
+    let home = Home::with(&[("tmux/.tmux.conf", "mine")]);
+    home.write("other/tmux.conf", "other");
+    symlink("other/tmux.conf", home.at(".tmux.conf")).unwrap();
+    has(
+        &home.moy("s"),
+        "tmux conflict ~/.tmux.conf -> ~/other/tmux.conf",
+    );
+    has(&home.moy("d tmux"), "left alone");
+    assert_eq!(home.read(".tmux.conf"), "other");
+    assert_eq!(home.all("b\n").code, 0);
+    assert_eq!(home.read(".tmux.conf"), "mine");
+    assert_eq!(home.read("other/tmux.conf"), "other");
+    assert!(home.is_link(".tmux.conf.back"));
+}
+
+#[test]
+fn link_inside_the_dotfiles_folder() {
+    let home = Home::with(&[("zsh/.zshrc", "z"), ("git/.gitconfig", "g")]);
+    symlink("/tmp", home.at(".dotfiles/zsh/.odd")).unwrap();
+    let ran = home.all("");
+    assert_eq!(ran.code, 2);
+    has(&ran, "~/.dotfiles/zsh/.odd is a link");
+    assert!(!home.exists(".zshrc") && home.is_link(".gitconfig"));
+    has(&home.moy("s"), "zsh cannot be attached");
+}
+
+#[test]
+fn keys_in_a_shared_folder_stay() {
+    let home = Home::with(&[("ssh/.ssh/config", "mine")]);
+    home.write(".ssh/id_ed25519", "key");
+    assert_eq!(home.all("").code, 0);
+    assert!(home.is_link(".ssh/config") && !home.is_link(".ssh"));
+    assert_eq!(home.read(".ssh/id_ed25519"), "key");
+
+    let home = Home::with(&[("ssh/.ssh/config", "mine")]);
+    home.all("");
+    let mode = fs::metadata(home.at(".ssh")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
+#[test]
+fn never_works_through_a_link_into_the_dotfiles() {
+    // As GNU Stow may leave it: the whole ~/.config is one link.
+    let home = Home::fresh(&[
+        ("nvim/.config/nvim/init.lua", "n"),
+        ("git/.config/git/config", "g"),
+    ]);
+    symlink(".dotfiles/nvim/.config", home.at(".config")).unwrap();
+    let ran = home.answer("c ~/.dotfiles", "b\nb\n");
+    has(&ran, "~/.config is inside your dotfiles");
+    assert!(!home.exists(".dotfiles/nvim/.config/moy"));
+
+    // The same below a shared folder that is reached later.
+    let home = Home::with(&[
+        ("nvim/.local/share/nvim/x", "n"),
+        ("git/.local/share/git/x", "g"),
+    ]);
+    symlink(".dotfiles/nvim/.local", home.at(".local")).unwrap();
+    has(&home.moy("s"), "nvim attached ~/.local/share/nvim");
+    home.all("b\nb\nb\nb\n");
+    home.answer("d nvim", "u\nu\n");
+    home.answer("d", "o\nu\nu\n");
+    assert_eq!(home.read(".dotfiles/nvim/.local/share/nvim/x"), "n");
+    assert!(!home.is_link(".dotfiles/nvim/.local/share/nvim"));
+    assert!(!home.exists(".dotfiles/nvim/.local/share/git"));
+}
+
+#[test]
+fn never_moves_the_dotfiles_folder_itself() {
+    let home = Home::with(&[("odd/.dotfiles/x", "x")]);
+    has(&home.all("b\n"), "your dotfiles folder is inside it");
+    assert_eq!(home.read(".dotfiles/odd/.dotfiles/x"), "x");
+}
+
+#[test]
+fn skip_by_system() {
+    let home = Home::with(&[
+        ("i3/.i3", "i"),
+        ("zsh/.zshrc", "z"),
+        (
+            "moy/.config/moy/moy.toml",
+            "[skip]\nmacos = [\"i3\"]\nlinux = [\"i3\"]\n",
+        ),
+    ]);
+    assert_eq!(home.all("").code, 0);
+    assert!(!home.exists(".i3") && home.is_link(".zshrc"));
+    assert!(!home.moy("s").out.contains("i3"));
+    has(&home.moy("a i3"), "i3 is skipped");
+
+    home.write(".dotfiles/moy/.config/moy/moy.toml", "[oops]");
+    let ran = home.moy("a");
+    assert_eq!(ran.code, 1);
+    has(&ran, "moy.toml line 1");
+}
+
+// ------------------------------------------------------------------ take in
+
+#[test]
+fn takes_a_file_and_a_folder() {
+    let home = Home::with(&[]);
+    home.write(".zshrc", "z");
+    home.write(".config/nvim/lua/a.lua", "a");
+    fs::set_permissions(home.at(".zshrc"), fs::Permissions::from_mode(0o600)).unwrap();
+    let ran = home.moy("a zsh ~/.zshrc");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(home.is_link(".zshrc") && !home.exists(".zshrc.back"));
+    assert_eq!(home.read(".dotfiles/zsh/.zshrc"), "z");
+    let meta = fs::metadata(home.at(".dotfiles/zsh/.zshrc")).unwrap();
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+
+    // A path relative to the current folder works too.
+    assert_eq!(home.moy("a nvim .config/nvim").code, 0);
+    assert!(home.is_link(".config/nvim"));
+    assert_eq!(home.read(".dotfiles/nvim/.config/nvim/lua/a.lua"), "a");
+    assert_eq!(home.moy("a nvim ~/.config/nvim").code, 0);
+}
+
+#[test]
+fn take_in_when_both_exist_asks() {
+    let home = Home::with(&[("zsh/.zshrc", "mine")]);
+    home.write(".zshrc", "old");
+    assert_eq!(home.answer("a zsh ~/.zshrc", "b\n").code, 0);
+    assert_eq!(home.read(".zshrc"), "mine");
+    assert_eq!(home.read(".zshrc.back"), "old");
+}
+
+#[test]
+fn refuses_to_take() {
+    let home = Home::with(&[("zsh/.zshrc", "z")]);
+    home.write(".config/nvim/init.lua", "n");
+    home.write(".ssh/id_rsa", "key");
+    home.write(".ssh/work", "-----BEGIN OPENSSH PRIVATE KEY-----");
+    home.write(".gnupg/gpg.conf", "g");
+    home.write(".has/file", "f");
+    symlink("file", home.at(".has/link")).unwrap();
+    symlink("file", home.at(".link")).unwrap();
+    let before = home.snapshot();
+    for (args, why) in [
+        ("a x ~/.config", "shared by many"),
+        ("a x ~/.config/nvim/init.lua", "use: moy a x ~/.config/nvim"),
+        ("a x ~/.ssh/id_rsa", "private"),
+        ("a x ~/.ssh/work", "private"),
+        ("a x ~/.gnupg/gpg.conf", "private"),
+        ("a x ~/.has", "~/.has/link is not a plain file"),
+        ("a x ~/.link", "is a link"),
+        ("a x ~/.nothing", "does not exist"),
+        ("a x /etc/hosts", "not inside your home"),
+        ("a x ~", "not inside your home"),
+        ("a x ~/.dotfiles", "your dotfiles folder is inside it"),
+        ("a x ~/.dotfiles/zsh/.zshrc", ""),
+        ("a .x ~/.has", "cannot be a package name"),
+        ("a x/y ~/.has", "cannot be a package name"),
+    ] {
+        let ran = home.moy(args);
+        assert_eq!(ran.code, 1, "{args}: {}", ran.out);
+        has(&ran, why);
+        assert_eq!(home.snapshot(), before, "{args}");
+    }
+}
+
+// ------------------------------------------------------------------- detach
+
+#[test]
+fn detach_and_restore() {
+    let home = Home::with(&[("zsh/.zshrc", "mine")]);
+    home.write(".zshrc", "old");
+    home.all("b\n");
+
+    // Enter keeps the backup where it is.
+    let ran = home.answer("d zsh", "\n");
+    assert_eq!(ran.code, 0);
+    has(&ran, "~/.zshrc.back exists [u] undo [s] skip");
+    assert!(!home.exists(".zshrc") && home.exists(".zshrc.back"));
+    assert_eq!(home.read(".dotfiles/zsh/.zshrc"), "mine");
+
+    // It is still offered later.
+    assert_eq!(home.answer("d zsh", "u\n").code, 0);
+    assert_eq!(home.read(".zshrc"), "old");
+    assert!(!home.exists(".zshrc.back"));
+
+    // A real file is never removed.
+    has(&home.moy("d zsh"), "left alone");
+    assert_eq!(home.read(".zshrc"), "old");
+}
+
+#[test]
+fn detach_everything() {
+    let home = Home::with(&[("zsh/.zshrc", "z"), ("nvim/.config/nvim/init.lua", "n")]);
+    home.all("");
+    let before = home.snapshot();
+
+    // Nobody to ask, Enter and skip do nothing.
+    for ran in [
+        home.moy("d"),
+        home.answer("d", "\n"),
+        home.answer("d", "s\n"),
+    ] {
+        assert_eq!(ran.code, 2);
+        assert_eq!(home.snapshot(), before);
+    }
+    let ran = home.answer("d", "okay\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(
+        &ran,
+        "detach all and moy? your files are safe moy will start anew [o] okay [s] skip",
+    );
+    for path in [".zshrc", ".config/nvim", ".config/moy"] {
+        assert!(!home.exists(path), "{path}");
+    }
+    assert_eq!(home.read(".dotfiles/nvim/.config/nvim/init.lua"), "n");
+    has(&home.moy(""), "moy has no config yet");
+}
+
+// ------------------------------------------------------------------- status
+
+#[test]
+fn status_rows_and_filter() {
+    let home = Home::with(&[
+        ("zsh/.zshrc", "z"),
+        ("zsh/.zshenv", "e"),
+        ("git/.gitconfig", "g"),
+    ]);
+    home.write(".gitconfig", "old");
+    symlink(home.at(".dotfiles/zsh/.zshrc"), home.at(".zshrc")).unwrap();
+    let before = home.snapshot();
+    let ran = home.moy("s");
+    assert_eq!(ran.code, 2);
+    let expected = [
+        "git   conflict   ~/.gitconfig",
+        "zsh   detached   ~/.zshenv",
+        "zsh   attached   ~/.zshrc",
+        "moy   attached   ~/.config/moy",
+    ];
+    assert_eq!(ran.out.lines().collect::<Vec<_>>(), expected);
+    let ran = home.moy("status zsh");
+    assert_eq!(ran.code, 0);
+    assert!(!ran.out.contains("git"));
+    has(&home.moy("s gitconf"), "git conflict");
+    assert_eq!(home.moy("s nothing").code, 1);
+    assert_eq!(home.snapshot(), before);
+}
+
+#[test]
+fn identical_is_not_a_conflict() {
+    let home = Home::with(&[
+        ("abc/.abc/x", "same"),
+        ("abc/.abc/sub/y", "same"),
+        ("zsh/.zshrc", "same"),
+    ]);
+    home.write(".abc/x", "same");
+    home.write(".abc/sub/y", "same");
+    home.write(".zshrc", "same");
+    let before = home.snapshot();
+
+    // Status and dry run agree: there is nothing to decide.
+    let ran = home.moy("s");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "abc detached ~/.abc zsh detached ~/.zshrc");
+    let ran = home.moy("a --dry-run");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "abc attach ~/.abc zsh attach ~/.zshrc");
+    let ran = home.answer("a", "s\n");
+    has(&ran, "abc detached ~/.abc zsh detached ~/.zshrc");
+
+    // Detach lists only what is attached or in conflict.
+    let ran = home.answer("d", "s\n");
+    assert!(!ran.out.contains("~/.abc") && !ran.out.contains("~/.zshrc"));
+    let ran = home.moy("d zsh");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(ran.out.trim(), "zsh   detached   ~/.zshrc");
+    assert_eq!(home.snapshot(), before);
+
+    // Any difference is a conflict again.
+    home.write(".zshrc", "diff");
+    home.write(".abc/sub/z", "more");
+    let ran = home.moy("s");
+    assert_eq!(ran.code, 2, "{}", ran.out);
+    has(&ran, "abc conflict ~/.abc zsh conflict ~/.zshrc");
+}
+
+// ----------------------------------------------------------------- dry run
+
+#[test]
+fn dry_run_changes_nothing() {
+    let home = Home::with(&[
+        ("zsh/.zshrc", "z"),
+        ("git/.gitconfig", "g"),
+        ("abc/.abc/x", "x"),
+        ("tmux/.tmux.conf", "t"),
+    ]);
+    home.write(".gitconfig", "old");
+    home.write(".abc/x", "x");
+    home.write(".abc/y", "y");
+    home.write(".vimrc", "v");
+    symlink("other", home.at(".tmux.conf")).unwrap();
+    let before = home.snapshot();
+    let ran = home.answer("a --dry-run", "o\nb\nb\n");
+    let expected = [
+        "abc    choose   ~/.abc",
+        "                same   1 file",
+        "                here   y",
+        "                back / take / skip",
+        "git    choose   ~/.gitconfig",
+        "                back / skip",
+        "tmux   choose   ~/.tmux.conf -> ~/other",
+        "                back / skip",
+        "zsh    attach   ~/.zshrc",
+        "",
+        "nothing changed yet",
+    ];
+    assert_eq!(ran.out.lines().collect::<Vec<_>>(), expected);
+    has(
+        &home.moy("--dry-run a vim ~/.vimrc"),
+        "vim attach ~/.vimrc take into ~/.dotfiles/vim/.vimrc nothing changed yet",
+    );
+    home.moy("s --dry-run");
+    assert_eq!(home.snapshot(), before);
+
+    home.all("b\nb\nb\n");
+    let before = home.snapshot();
+    let ran = home.answer("d --dry-run", "o\nu\nu\n");
+    has(
+        &ran,
+        "git detach ~/.gitconfig git choose ~/.gitconfig.back undo / skip",
+    );
+    has(&ran, "moy detach ~/.config/moy nothing changed yet");
+    assert_eq!(home.snapshot(), before);
+
+    // Before the first run it only points to moy c.
+    let home = Home::fresh(&[("zsh/.zshrc", "z")]);
+    let before = home.snapshot();
+    has(&home.answer("a --dry-run", "o\no\n"), "run moy c");
+    has(
+        &home.moy("c ~/.dotfiles --dry-run"),
+        "moy attach ~/.config/moy",
+    );
+    has(&home.moy("c ~/new --dry-run"), "make ~/new");
+    assert_eq!(home.snapshot(), before);
+}
+
+// ------------------------------------------------------------------ failure
+
+#[test]
+fn failure_reports_and_leaves_everything() {
+    let home = Home::with(&[("app/.config/app/x", "mine")]);
+    home.write(".config/app/x", "old");
+    let lock =
+        |mode| fs::set_permissions(home.at(".config"), fs::Permissions::from_mode(mode)).unwrap();
+    lock(0o555);
+    // Root ignores rights, then there is nothing to test.
+    if fs::write(home.at(".config/probe"), "").is_ok() {
+        lock(0o755);
+        return;
+    }
+    let before = home.snapshot();
+    let ran = home.answer("a app", "b\nr\nu\n");
+    let same = home.snapshot() == before;
+    lock(0o755);
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    assert_eq!(ran.out.matches("could not attach ~/.config/app").count(), 2);
+    has(&ran, "~/.config/.moy-probe");
+    has(&ran, "[r] redo [u] undo");
+    assert!(same);
+    assert_eq!(home.answer("a app", "b\n").code, 0);
+}
+
+#[test]
+fn wrong_use() {
+    let home = Home::with(&[]);
+    for args in [
+        "x",
+        "a --force",
+        "a b c d",
+        "s a b",
+        "d a b",
+        "c a b",
+        "--help",
+        "--version",
+        "a -n",
+    ] {
+        assert_eq!(home.moy(args).code, 1, "{args}");
+    }
+    has(&home.moy("s"), "no packages yet");
+    has(&home.moy("a"), "no packages yet");
+}
