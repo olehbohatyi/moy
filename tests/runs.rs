@@ -760,6 +760,48 @@ fn never_works_through_a_foreign_folder_link() {
 }
 
 #[test]
+fn never_takes_through_a_foreign_folder_link() {
+    let home = Home::with(&[]);
+    home.write("other/nvim/init.lua", "other");
+    home.write("other/nvim/lua/a.lua", "a");
+    home.write(".ssh/id_rsa", "key");
+    symlink(home.at("other/nvim"), home.at(".config/nvim")).unwrap();
+    symlink(home.at(".ssh"), home.at("keys")).unwrap();
+    let before = home.snapshot();
+    for (args, why) in [
+        ("a nvim ~/.config/nvim/init.lua", "~/.config/nvim is a link"),
+        ("a nvim ~/.config/nvim/lua", "~/.config/nvim is a link"),
+        ("a nvim ~/.config/nvim", "is a link to ~/other/nvim"),
+        ("a x ~/keys/id_rsa", "~/keys is a link to ~/.ssh"),
+        ("a x ~/keys", "is a link to ~/.ssh"),
+    ] {
+        let ran = home.answer(args, "o\n");
+        assert_eq!(home.snapshot(), before, "{args}");
+        assert_eq!(ran.code, 1, "{args}: {}", ran.out);
+        has(&ran, why);
+    }
+
+    // The same for moy's own folder.
+    let home = Home::fresh(&[]);
+    home.write("other/moy/moy.toml", "# mine");
+    fs::create_dir(home.at(".config")).unwrap();
+    symlink(home.at("other/moy"), home.at(".config/moy")).unwrap();
+    home.answer("c ~/.dotfiles", "b\n");
+    assert!(!home.is_link("other/moy/moy.toml"));
+    assert_eq!(home.read("other/moy/moy.toml"), "# mine");
+}
+
+#[test]
+fn a_folder_link_in_the_way_of_another_package() {
+    let home = Home::with(&[("aaa/.config/app/a", "a"), ("bbb/.config/app/b", "b")]);
+    symlink(home.at(".dotfiles/aaa/.config/app"), home.at(".config/app")).unwrap();
+    let ran = home.all("");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(home.is_link(".config/app/a") && home.is_link(".config/app/b"));
+    assert!(!home.exists(".dotfiles/aaa/.config/app/b"));
+}
+
+#[test]
 fn a_moy_toml_that_lost_its_link() {
     // Some editors save by replacing the file.
     let home = Home::with(&[("zsh/.zshrc", "z")]);

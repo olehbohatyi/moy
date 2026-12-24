@@ -295,10 +295,13 @@ impl Repo {
     }
 
     pub fn state(&self, ui: &Ui, link: &Link) -> State {
-        if all_shared() && disk::exists(&link.source) {
-            if let Some(folder) = self.folder_link(ui, link) {
-                return State::Folded(folder);
+        if all_shared() {
+            if disk::exists(&link.source) {
+                if let Some(folder) = self.folder_link(ui, link) {
+                    return State::Folded(folder);
+                }
             }
+            // Also for what is not in a package yet: nothing is taken from there.
             if let Some((above, to)) = self.foreign_above(ui, link) {
                 let (above, to) = (ui.show(&above), ui.show(&to));
                 return State::Blocked(format!("{above} is a link to {to}"));

@@ -198,6 +198,7 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
 
     // First look, then ask, then work.
     let mut open = Vec::new();
+    let mut blocked = Vec::new();
     let mut stuck = false;
     for package in &packages {
         if run.warn_stray(package) {
@@ -212,7 +213,7 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
             match state {
                 State::Attached { .. } => {}
                 State::Blocked(_) => {
-                    stuck = true;
+                    blocked.push((package, link));
                     if ui.dry {
                         run.row(&package.name, link, &state);
                     }
@@ -240,6 +241,13 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
     run.worst = if stuck { Outcome::Left } else { Outcome::Good };
     for (package, link) in open {
         run.attach_link(&package.name, link);
+    }
+    // A folder link of another package may have been in the way until now.
+    for (package, link) in blocked {
+        match run.repo.state(ui, link) {
+            State::Blocked(_) => run.note(Outcome::Left),
+            _ => run.attach_link(&package.name, link),
+        }
     }
     Ok(run.worst)
 }
