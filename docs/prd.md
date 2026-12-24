@@ -251,7 +251,8 @@ Skipped packages are not attached and not shown, unless they are attached alread
 - Unit tests next to the code. `tests/runs.rs` runs the real binary in a temporary home folder.
 - Only macOS on Intel is supported, built for 10.12 and later. CI, tests and the release use only this system, like `boy`.
 - The Linux parts of the code stay, but are not tested or released for now.
-- Releases are on GitHub only, not on crates.io.
+- Releases are on GitHub only, not on crates.io. The archive is `moy-<version>-x86_64-apple-darwin.tar.gz` with the binary at its root, next to `SHA256SUMS`. This is the format of `boy`.
+- Before a release is published, the built binary must start and support macOS 10.12.
 - The license is MIT, like `boy`.
 - The version is set only in `Cargo.toml`. A release fails if the tag does not match it.
 

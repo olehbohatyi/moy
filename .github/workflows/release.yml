@@ -1,5 +1,7 @@
 # Push a tag like v0.1.0 to build the binary and publish a release.
 # Only macOS on Intel for now. More systems: turn the job into a matrix.
+# The archive is named like all tools of boy: <name>-<version>-<target>.tar.gz,
+# with the binary at its root.
 name: release
 on:
   push:
@@ -25,10 +27,20 @@ jobs:
             echo "tag $GITHUB_REF_NAME, but Cargo.toml says $version"
             exit 1
           fi
+          echo "FILE=moy-$version-$TARGET.tar.gz" >> "$GITHUB_ENV"
       - run: rustup update stable && rustup default stable
       - run: rustup target add "$TARGET"
       - run: cargo test --locked
       - run: cargo build --locked --release --target "$TARGET"
-      - run: tar -czf "moy-$TARGET.tar.gz" -C "target/$TARGET/release" moy
-      - run: shasum -a 256 "moy-$TARGET.tar.gz" > SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" --generate-notes "moy-$TARGET.tar.gz" SHA256SUMS
+      - name: The binary must start, and support the minimum macOS
+        run: |
+          bin="$PWD/target/$TARGET/release/moy"
+          export HOME="$RUNNER_TEMP/home"
+          mkdir -p "$HOME/.dotfiles"
+          "$bin" c "$HOME/.dotfiles"
+          "$bin" | grep -F "stable: moy @ ${GITHUB_REF_NAME#v}"
+          vtool -show-build "$bin"
+          vtool -show-build "$bin" | grep -Eq "(minos|version) $MACOSX_DEPLOYMENT_TARGET\$"
+      - run: tar -czf "$FILE" -C "target/$TARGET/release" moy
+      - run: shasum -a 256 "$FILE" > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" --generate-notes "$FILE" SHA256SUMS
