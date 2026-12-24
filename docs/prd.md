@@ -265,7 +265,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 
 1. One issue in Linear, one git worktree, one branch, one pull request.
 2. A pull request needs green CI: format, clippy and tests on macOS Intel.
-3. Claude reviews every pull request on its own. It only comments and never blocks a merge.
+3. Claude reviews every pull request on its own when it is opened. It only comments and never blocks a merge. A comment with `@claude` asks for another review or an answer.
 4. The owner reads the review and decides. After green, the pull request is squash-merged into `main`.
 5. The commit is one line in the Conventional Commits format, without a co-author.
 6. Manual tasks have an issue, but no pull request. A bug found there gets its own issue and pull request.
