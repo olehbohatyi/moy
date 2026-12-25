@@ -1857,17 +1857,26 @@ fn what_was_attached_stays_attached_after_a_move() {
 
 #[test]
 fn a_moved_folder_link_keeps_its_ignored_files() {
-    for rules in ["cache\n", "*\n"] {
-        let home = Home::with(&[("old/.old/x", "x"), ("old/.old/cache", "c")]);
+    let cases = ["cache\n", "*\n"].map(|rules| [(rules, "a"), (rules, "a old ~/.old")]);
+    for (rules, command) in cases.into_iter().flatten() {
+        let home = Home::with(&[
+            ("old/.old/x", "x"),
+            ("old/.old/cache", "c"),
+            ("old/.old/.gitignore", "g"),
+        ]);
         ignore(&home, "old/.old", rules);
         symlink(home.at(".dotfiles/old/.old"), home.at(".old")).unwrap();
         moved(&home);
-        let ran = home.all("");
+        let ran = match command {
+            "a" => home.all(""),
+            named => home.moy(named),
+        };
         assert_eq!(ran.code, 0, "{}", ran.out);
         assert!(!home.is_link(".old"), "{}", ran.out);
+        assert!(ran.out.contains("~/.old/cache"), "{}", ran.out);
         assert_eq!(home.read(".old/x"), "x");
         assert_eq!(home.read(".old/cache"), "c");
-        assert!(!home.exists(".old/.moyignore"));
+        assert!(!home.exists(".old/.moyignore") && !home.exists(".old/.gitignore"));
         assert!(!home.moy("a").out.contains("attach all"));
     }
 }
