@@ -33,6 +33,7 @@ pub fn help(ui: &Ui, offers: bool) -> Result<Outcome, String> {
         None if offers => offer(ui)?,
         found => found,
     };
+    let left = repo.is_none() && offers && can_offer(ui);
     let folder = repo.map_or("not set yet".into(), |repo| ui.show(&repo.root));
     ui.say(&format!(
         "stable: moy @ {}\n\
@@ -47,7 +48,7 @@ pub fn help(ui: &Ui, offers: bool) -> Result<Outcome, String> {
         env!("CARGO_PKG_VERSION"),
         folder
     ));
-    Ok(Outcome::Good)
+    Ok(if left { Outcome::Left } else { Outcome::Good })
 }
 
 // ------------------------------------------------------------------- config
@@ -60,23 +61,26 @@ fn open(ui: &Ui) -> Result<Repo, String> {
     if !ui.home.join(USUAL).is_dir() {
         return Err(format!("there is no ~/.dotfiles\n{HINT}"));
     }
-    let repo = offer(ui)?.ok_or(format!("{NO_CONFIG}\n{HINT}"))?;
-    ui.say("");
-    Ok(repo)
+    offer(ui)?.ok_or(format!("{NO_CONFIG}\n{HINT}"))
+}
+
+fn can_offer(ui: &Ui) -> bool {
+    ui.can_ask() && ui.home.join(USUAL).is_dir()
 }
 
 /// Ask to use ~/.dotfiles. None if it is not there, or not wanted.
 fn offer(ui: &Ui) -> Result<Option<Repo>, String> {
-    let usual = ui.home.join(USUAL);
-    if !usual.is_dir() || !ui.can_ask() {
+    if !can_offer(ui) {
         return Ok(None);
     }
     ui.say("config ~/.dotfiles?");
     if ui.ask(&["okay", "skip"], "skip") == "skip" {
         return Ok(None);
     }
-    configure(ui, Repo::choose(ui, &usual)?)?;
-    Repo::configured(ui).map(Some).ok_or(NO_CONFIG.into())
+    configure(ui, Repo::choose(ui, &ui.home.join(USUAL))?)?;
+    ui.say("");
+    // Still none if another moy.toml is in the way and stays.
+    Ok(Repo::configured(ui))
 }
 
 /// Without a config there is nothing to detach, so nothing is offered either.
@@ -515,9 +519,10 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
     let mut shown = Vec::new();
     let mut unread = false;
     for package in &packages {
-        // moy does not know its links, so they stay.
-        if package.unread {
-            ui.say(package.bad.as_deref().unwrap_or_default());
+        // moy does not know its links, so they stay. And so does moy, which is
+        // last: it is needed to detach them later.
+        if let Some(why) = package.bad.as_ref().filter(|_| package.unread) {
+            ui.say(&format!("cannot detach {}\n{why}", plain(&package.name)));
             unread = true;
         }
         for link in &package.links {
@@ -527,6 +532,7 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
                 // One dead folder link may be in the way of two packages.
                 State::Orphaned(_) if open.iter().any(|(_, l)| l.target == link.target) => continue,
                 _ if is_left(link, &state) || is_identical(link, &state) => continue,
+                _ if unread && package.name == "moy" => {}
                 State::Attached { own: true } | State::Orphaned(_) | State::Moved(_) => {
                     open.push((package, link))
                 }
@@ -546,7 +552,10 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
     // Conflicts are not ours, so they do not count here.
     run.worst = if unread { Outcome::Left } else { Outcome::Good };
     if !ui.dry {
-        ui.say("\ndetach all and moy?\nyour files are safe\nmoy will start anew");
+        ui.say(match unread {
+            true => "\ndetach all but moy?\nyour files are safe",
+            false => "\ndetach all and moy?\nyour files are safe\nmoy will start anew",
+        });
         if ui.ask(&["okay", "skip"], "skip") == "skip" {
             return Ok(Outcome::Left);
         }
@@ -565,7 +574,11 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
     let name = &*repo.real_name(name);
     let package = repo.placed(ui, known(ui, &repo, name)?);
     let mut run = Run::new(ui, repo, std::slice::from_ref(&package));
-    if run.all_left(&package) {
+    if let Some(why) = &package.bad {
+        // There may be a link in the place of a file that was attached.
+        ui.say(why);
+        run.note(Outcome::Left);
+    } else if run.all_left(&package) {
         ui.say("nothing is attached");
     }
     for link in &package.links {

@@ -193,7 +193,7 @@ fn first_run() {
     let ran = home.answer("", "\n");
     has(&ran, "config ~/.dotfiles? [o] okay [s] skip");
     has(&ran, "folder: not set yet moy a [name] attach");
-    assert_eq!(ran.code, 0);
+    assert_eq!(ran.code, 2);
     for (args, code) in [("--help", 0), ("-h", 0), ("d", 1), ("d zsh", 1)] {
         let ran = home.answer(args, "o\n");
         assert_eq!(ran.code, code, "{args}");
@@ -2360,11 +2360,45 @@ fn a_folder_that_cannot_be_read_stops_only_its_package() {
     assert_eq!(ran.code, 2);
     assert_eq!(home.moy("a abc").code, 1);
 
+    // moy stays too, so that the rest can be detached later.
     let ran = home.answer("d", "okay\n");
-    has(&ran, "~/.dotfiles/abc/.abc: permission denied");
+    has(
+        &ran,
+        "cannot detach abc ~/.dotfiles/abc/.abc: permission denied",
+    );
+    has(&ran, "detach all but moy? your files are safe [o] okay");
     assert_eq!(ran.code, 2);
     assert!(!home.exists(".zshrc") && home.is_link(".abc/x"));
     set(0o755);
+    let ran = home.answer("d", "okay\n");
+    has(&ran, "detach all and moy?");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(!home.exists(".abc") && !home.exists(".config/moy"));
+}
+
+#[test]
+fn help_comes_also_when_the_first_run_is_not_finished() {
+    let home = Home::fresh(&[("moy/.config/moy/moy.toml", "# mine\n")]);
+    home.write(".config/moy/moy.toml", "# other\n");
+    let ran = home.answer("", "o\ns\n");
+    has(&ran, "~/.config/moy/moy.toml already exists");
+    has(&ran, "folder: not set yet moy a [name] attach");
+    assert_eq!(ran.code, 2);
+    let ran = home.answer("", "o\nb\n");
+    assert!(ran.out.contains("\n\nstable: moy @"), "{}", ran.out);
+    assert_eq!(ran.code, 0);
+}
+
+#[test]
+fn detach_does_not_hide_a_link_in_the_package() {
+    let home = Home::with(&[("zsh/.zshrc", "z")]);
+    assert_eq!(home.moy("a zsh").code, 0);
+    let source = home.at(".dotfiles/zsh/.zshrc");
+    fs::remove_file(&source).unwrap();
+    symlink("/etc/hosts", &source).unwrap();
+    let ran = home.moy("d zsh");
+    has(&ran, "~/.dotfiles/zsh/.zshrc is a link");
+    assert_eq!(ran.code, 2);
 }
 
 #[test]

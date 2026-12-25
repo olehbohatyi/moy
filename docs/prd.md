@@ -113,13 +113,15 @@ Every folder in the root is a package, except names that start with a dot. Files
 
 `moy` is configured when `~/.config/moy/moy.toml` leads to `<folder>/moy/.config/moy/moy.toml`. That link also tells where the folder is; the path is written nowhere.
 
-Without it, any command is a first run:
+Without it, `moy`, `moy a` and `moy s` are a first run:
 
-| Situation | `moy` |
-|---|---|
-| `~/.dotfiles` exists | asks `config ~/.dotfiles?`; after `okay` the command goes on |
-| it does not exist | says so and points to `moy c` |
-| dry run, or nobody to ask | points to `moy c` |
+| Situation | `moy a`, `moy s` | `moy` |
+|---|---|---|
+| `~/.dotfiles` exists | ask `config ~/.dotfiles?`; after `okay` the command goes on | the same, then the help |
+| it does not exist | say so and point to `moy c` | the help, with `folder: not set yet` |
+| dry run, or nobody to ask | point to `moy c` | the help, with `folder: not set yet` |
+
+`moy d` never asks and points to `moy c`. `moy --help` never asks and shows the help.
 
 No other folder name is looked for.
 
@@ -232,6 +234,7 @@ moy will start anew
 - The files stay in the dotfiles folder. Unless `undo` brings back a backup, a program has no config until the next attach.
 - If a backup exists, `moy` asks `undo` or `skip`. `undo` brings back the newest one. This also works later, when the link is already gone.
 - `moy` itself goes last. The next run is a first run.
+- If a package cannot be read, its links are not known and stay. `moy` stays too, and asks `detach all but moy?`. Run `moy d` again when the package can be read.
 
 ### 8.5 Dry run
 
