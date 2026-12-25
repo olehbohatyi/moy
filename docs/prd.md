@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | v0.1.2 released on 2026-12-25 |
+| Status | v0.1.2 released on 2026-12-25, v0.2.0 in work |
 | Date | 2026-12-24 |
 | Owner | Oleh Bohatyi |
 | License | MIT |
@@ -50,7 +50,7 @@ choose a part of it
 Every line of the help has 19 characters too, when the folder is `~/.dotfiles` and the version has five:
 
 ```
-stable: moy @ 0.1.2
+stable: moy @ 0.2.0
 folder: ~/.dotfiles
 
 moy a [name] attach
@@ -124,7 +124,7 @@ Without it, `moy`, `moy a` and `moy s` are a first run:
 
 | Situation | `moy a`, `moy s` | `moy` |
 |---|---|---|
-| `~/.dotfiles` exists | ask `config ~/.dotfiles?`; after `okay` the command goes on | the same, then the help |
+| `~/.dotfiles` exists | ask `config ~/.dotfiles?`; after `okay` the command goes on, after `skip` it points to `moy c`, exit code `2`. A `skip` for a file of `moy` counts too | asks the same; then the help, exit code `2` after `skip` |
 | it does not exist | say so and point to `moy c` | the help, with `folder: not set yet` |
 | dry run, or nobody to ask | point to `moy c` | the help, with `folder: not set yet` |
 
@@ -425,6 +425,7 @@ One milestone per heading, one issue per row, in this order.
 | 27 | Fix small faults in status, detach and help | One unreadable folder does not stop the rest, `moy` shows the help also when the first run is skipped | pull request |
 | 28 | Take several files, name new files, compare a backup | `moy a nvim ~/.config/nvim/*.lua` works, `moy s` gives names, `moy d` offers `diff` | pull request |
 | 29 | Give fixed phrases 19 characters | A test counts them | pull request |
+| 30 | Set the version to 0.2.0 | `skip` on the first run ends with exit code `2` in every command | pull request |
 
 ### Later, if needed
 
