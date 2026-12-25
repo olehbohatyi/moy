@@ -25,7 +25,11 @@ With [boy](https://github.com/olehbohatyi/boy), my package manager:
 boy i moy
 ```
 
-Without it, download the archive from the [latest release](https://github.com/olehbohatyi/moy/releases/latest), unpack it, and put `moy` in a folder on your `PATH`.
+Without it, download the archive from the [latest release](https://github.com/olehbohatyi/moy/releases/latest), unpack it, and put `moy` in a folder on your `PATH`. The program is not signed by Apple, so macOS blocks a copy that was downloaded with a browser. Allow it once:
+
+```
+xattr -d com.apple.quarantine moy
+```
 
 ## Commands
 
