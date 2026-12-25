@@ -823,6 +823,14 @@ fn takes_several_files() {
     let ran = home.answer("a abc ~/.a ~/.b", "s\ns\n");
     assert_eq!(ran.out.matches("config ~/.dotfiles?").count(), 1);
     assert_eq!(ran.code, 1);
+    // A path that is wrong in itself does not hide the question.
+    let ran = home.answer("a abc /etc/hosts ~/.a", "o\n");
+    assert_eq!(ran.code, 1);
+    assert!(home.is_link(".a"), "{}", ran.out);
+    // Without moy nothing more can be detached, and that is said.
+    let ran = home.moy("d moy ~/.config/moy/moy.toml ~/.config/moy/other");
+    assert_eq!(ran.code, 1);
+    has(&ran, "moy has no config yet");
 }
 
 #[test]

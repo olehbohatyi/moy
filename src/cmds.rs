@@ -371,15 +371,12 @@ pub fn each(
                 worst = worst.max(outcome);
                 done = true;
             }
-            Err(why) if paths.len() == 1 => return Err(why),
+            // Without a config each path would ask again, or fail the same way.
+            Err(why) if paths.len() == 1 || why.ends_with(HINT) => return Err(why),
             Err(why) => {
                 term::err(&why);
                 worst = Outcome::Failed;
             }
-        }
-        // Not wanted, or just detached. It would be asked again for each path.
-        if Repo::configured(ui).is_none() {
-            break;
         }
     }
     if ui.dry && done {
