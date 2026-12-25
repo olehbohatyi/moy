@@ -1824,6 +1824,51 @@ fn a_moved_dotfiles_folder_gets_new_links() {
 }
 
 #[test]
+fn what_was_attached_stays_attached_after_a_move() {
+    let home = Home::with(&[
+        ("abc/.abc/a", "a"),
+        ("abc/.abc/b", "b"),
+        ("i3/.i3", "i"),
+        ("old/.old/x", "x"),
+    ]);
+    symlink(home.at(".dotfiles/old/.old"), home.at(".old")).unwrap();
+    for name in ["abc", "i3"] {
+        assert_eq!(home.moy(&format!("a {name}")).code, 0);
+    }
+    // Neither a new rule nor `[skip]` removes a link, so a move does not either.
+    ignore(&home, "abc/.abc", "a\n");
+    let skip = "[skip]\nmacos = [\"i3\", \"old\"]\nlinux = [\"i3\", \"old\"]\n";
+    home.write(".dotfiles/moy/.config/moy/moy.toml", skip);
+    moved(&home);
+    let ran = home.moy("a --dry-run");
+    assert!(!ran.out.contains("detach"), "{}", ran.out);
+    let ran = home.all("");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    for (path, text) in [
+        (".abc/a", "a"),
+        (".abc/b", "b"),
+        (".i3", "i"),
+        (".old/x", "x"),
+    ] {
+        assert_eq!(home.read(path), text);
+        assert!(home.is_link(path), "{path}");
+    }
+}
+
+#[test]
+fn a_disk_that_is_not_there_is_not_gone() {
+    let home = Home::with(&[("zsh/.zshrc", "z")]);
+    let away = "/Volumes/moy-test-no-such-disk/dots/zsh/.zshrc";
+    symlink(away, home.at(".zshrc")).unwrap();
+    // Not with `Home::run`: this path has a capital letter.
+    let mut command = Command::new(env!("CARGO_BIN_EXE_moy"));
+    let done = command.arg("s").env("HOME", &home.0).output().unwrap();
+    let out = String::from_utf8_lossy(&done.stdout);
+    let row = format!("zsh   conflict   ~/.zshrc -> {away}");
+    assert!(out.contains(&row), "{out}");
+}
+
+#[test]
 fn links_of_a_moved_dotfiles_folder_can_be_detached() {
     let home = two_attached();
     moved(&home);
