@@ -1840,6 +1840,23 @@ fn what_was_attached_stays_attached_after_a_move() {
 }
 
 #[test]
+fn a_moved_folder_link_keeps_its_ignored_files() {
+    for rules in ["cache\n", "*\n"] {
+        let home = Home::with(&[("old/.old/x", "x"), ("old/.old/cache", "c")]);
+        ignore(&home, "old/.old", rules);
+        symlink(home.at(".dotfiles/old/.old"), home.at(".old")).unwrap();
+        moved(&home);
+        let ran = home.all("");
+        assert_eq!(ran.code, 0, "{}", ran.out);
+        assert!(!home.is_link(".old"), "{}", ran.out);
+        assert_eq!(home.read(".old/x"), "x");
+        assert_eq!(home.read(".old/cache"), "c");
+        assert!(!home.exists(".old/.moyignore"));
+        assert!(!home.moy("a").out.contains("attach all"));
+    }
+}
+
+#[test]
 fn a_disk_that_is_not_there_is_not_gone() {
     let home = Home::with(&[("zsh/.zshrc", "z")]);
     let away = "/Volumes/moy-test-no-such-disk/dots/zsh/.zshrc";

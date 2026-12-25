@@ -873,9 +873,12 @@ impl<'a> Run<'a> {
     /// Turn the link of a whole folder into a folder with a link for each file.
     fn unfold(&self, package: &str, folder: &Link) -> Result<(), String> {
         let all = self.repo.package(self.ui, package)?.links;
+        // After the dotfiles folder has moved, all that was attached stays so.
+        let moved = self.repo.moved(&folder.target, &folder.source).is_some();
+        let is_rules = |l: &Link| l.rel.file_name().is_some_and(rule::is_rules);
         let links: Vec<(PathBuf, PathBuf)> = all
             .into_iter()
-            .filter(|l| !l.ignored)
+            .filter(|l| !l.ignored || (moved && !is_rules(l)))
             .filter_map(|l| Some((l.rel.strip_prefix(&folder.rel).ok()?.into(), l.source)))
             .collect();
         disk::unfold(&folder.target, &links)
