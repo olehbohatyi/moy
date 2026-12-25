@@ -2,7 +2,7 @@
 
 use crate::rule::is_rules;
 use crate::term::{reason, show};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -190,6 +190,18 @@ pub fn files_below(
             files_below(root, &sub, good, limit, out);
         } else if meta.is_file() && good(&sub) {
             out.push(sub);
+        }
+    }
+}
+
+/// All folders below `root/sub`, as paths below `root`. What cannot be read is
+/// left out.
+pub fn folders_below(root: &Path, sub: &Path, out: &mut BTreeSet<PathBuf>) {
+    for (name, path) in entries(&root.join(sub)).unwrap_or_default() {
+        if name != ".git" && fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+            let sub = sub.join(name);
+            folders_below(root, &sub, out);
+            out.insert(sub);
         }
     }
 }

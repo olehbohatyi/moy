@@ -2,6 +2,7 @@
 name = "moy"
 version = "0.1.1"
 edition = "2024"
+rust-version = "1.88"
 description = "A small dotfiles manager: attach, detach, status, config."
 readme = "README.md"
 license = "MIT"

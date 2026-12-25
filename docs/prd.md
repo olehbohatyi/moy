@@ -36,7 +36,7 @@ All output is in small letters, except names of the user's files. Paths in the h
 |---|---|---|
 | Commands | 6 | `attach` `detach` `status` `config` |
 | Dry run | 6 | `attach` `detach` `choose` |
-| States | 8 | `attached` `detached` `conflict` |
+| States | 8 | `attached` `detached` `orphaned` `conflict` |
 | Answers | 4 | `okay` `skip` `back` `undo` `redo` |
 | Moving a folder in | 4 | `here` `skip` `stay` |
 
@@ -148,11 +148,14 @@ moy    attached   ~/.config/moy/moy.toml
 |---|---|
 | `attached` | the link is there |
 | `detached` | nothing is there, an identical file, or a folder above is still linked as a whole: attach needs no question |
+| `orphaned` | the link is there, but its file is gone from the dotfiles folder: attach needs no question |
 | `conflict` | something else is there, and the user has to decide |
 
 An arrow shows where a foreign link leads. Other reasons are in brackets.
 
 Status compares contents to find what is identical.
+
+To find orphaned links, `moy` looks into the home folder and into each folder there that a package has too, not deeper and nowhere else. A link counts if it leads to `<folder>/<package>/<the same path>`, as `moy` and GNU Stow make it, and nothing is there any more. Any other link is left alone, and so is a link to a file that just cannot be read.
 
 A folder that is still linked as a whole is one line:
 
@@ -185,6 +188,7 @@ Then, or directly with a name:
 |---|---|
 | nothing | create the link, and missing parent folders |
 | the right link | nothing |
+| an orphaned link | remove it, and folders that are empty then; if another package has the file now, link to that one |
 | identical file | replace by the link, without a question |
 | a folder above is linked as a whole into the package, by 0.1.0 or GNU Stow | make it a normal folder with a link for each file, without a question |
 | a folder above is a foreign link | show as conflict, change nothing |
@@ -215,7 +219,7 @@ moy will start anew
 [o] okay   [s] skip
 ```
 
-- Only links that lead into the dotfiles folder are removed. Anything else is left alone.
+- Only links that lead into the dotfiles folder are removed, orphaned ones too. Anything else is left alone.
 - `moy d [name] [path]` does the same for one file. The next `moy a` links it again, unless it is in `.moyignore`.
 - Folders that are empty afterwards are removed, except those of many programs in 7.2.
 - The files stay in the dotfiles folder. Unless `undo` brings back a backup, a program has no config until the next attach.
@@ -291,7 +295,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 
 ## 10. Known limits
 
-- If a file is deleted from a package while attached, its dead link stays behind.
+- If a whole folder or package is deleted while attached, and no other package has that folder, its orphaned links are not found. `moy d [name]` before deleting avoids that.
 - A new file next to a config is not in the dotfiles folder until `moy a [name] [path]`.
 - A program that saves by replacing a file replaces the link too. Status then shows a conflict. If it happens to `moy.toml`, `moy` starts anew; `back` keeps the edited file as `.back`.
 - When a folder link becomes a folder, everything in the package gets a link, also a cache that a program has written there.
@@ -364,7 +368,7 @@ One milestone per heading, one issue per row, in this order.
 | # | Task | Done when | How |
 |---|---|---|---|
 | 16 | Update to Rust 1.101.0 and edition 2024 | The version is pinned, the binary still supports macOS 10.12 | pull request |
-| 17 | Show and remove dead links | A link to a file that is gone from the dotfiles folder is shown, and can be removed | design first, then pull request |
+| 17 | Show and remove dead links | A link to a file that is gone from the dotfiles folder is shown, and can be removed | pull request |
 | 18 | Take the name of a file from the disk | `moy a zsh ~/.ZSHRC` does not rename `~/.zshrc` | pull request |
 | 19 | Escape control characters in the output | The name of a file cannot change the output | pull request |
 | 20 | Protect releases and secrets on GitHub | Secret scanning is on, tags and releases cannot be changed | settings on GitHub |

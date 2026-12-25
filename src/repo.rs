@@ -4,7 +4,7 @@ use crate::cnfg;
 use crate::disk;
 use crate::rule::{self, Rules};
 use crate::term::{Ui, reason};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -97,6 +97,12 @@ impl Package {
             rules: Rules::default(),
         }
     }
+
+    /// Add a link in its place.
+    fn add(&mut self, link: Link) {
+        let at = self.links.partition_point(|l| l.rel < link.rel);
+        self.links.insert(at, link);
+    }
 }
 
 pub enum State {
@@ -110,6 +116,8 @@ pub enum State {
     /// A folder above is linked as a whole, by moy 0.1.0 or GNU Stow. Attach
     /// makes it a normal folder with a link for each file.
     Folded(Link),
+    /// Our own link, but the file it leads to is gone from the dotfiles folder.
+    Orphaned(PathBuf),
     /// A link to somewhere else.
     Foreign(PathBuf),
     /// Nothing moy can solve; the reason.
@@ -191,8 +199,88 @@ impl Repo {
                 all.push(self.package(ui, name)?);
             }
         }
-        all.sort_by_key(|p| p.name == "moy");
+        for (name, link) in self.orphans(ui) {
+            match all.iter_mut().find(|p| p.name == name) {
+                Some(package) => package.add(link),
+                None => {
+                    let mut package = Package::empty(&name);
+                    package.add(link);
+                    all.push(package);
+                }
+            }
+        }
+        all.sort_by(|a, b| (a.name == "moy", &a.name).cmp(&(b.name == "moy", &b.name)));
         Ok(all)
+    }
+
+    /// One package with its dead links. None if there is nothing of this name.
+    pub fn named(&self, ui: &Ui, name: &str) -> Result<Option<Package>, String> {
+        let there = self.root.join(name).is_dir();
+        let mut package = match there {
+            true => self.package(ui, name)?,
+            false => Package::empty(name),
+        };
+        let orphans = self.orphans(ui).into_iter();
+        orphans
+            .filter(|(of, _)| of == name)
+            .for_each(|(_, link)| package.add(link));
+        Ok((there || !package.links.is_empty()).then_some(package))
+    }
+
+    /// Links of moy to files that are gone from the dotfiles folder, with the
+    /// name of the package. Nothing remembers them, so this looks into the home
+    /// folder and into each folder there that a package has too.
+    fn orphans(&self, ui: &Ui) -> Vec<(String, Link)> {
+        if !all_shared() {
+            return Vec::new();
+        }
+        let is_folder = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+        let roots = disk::entries(&self.root).unwrap_or_default().into_iter();
+        let roots: Vec<PathBuf> = roots
+            .filter(|(name, path)| !name.to_string_lossy().starts_with('.') && is_folder(path))
+            .map(|(_, path)| path)
+            .collect();
+        let mut folders = BTreeSet::from([PathBuf::new()]);
+        for root in &roots {
+            disk::folders_below(root, Path::new(""), &mut folders);
+        }
+        let mut found = Vec::new();
+        for folder in folders {
+            for (name, target) in disk::entries(&ui.home.join(&folder)).unwrap_or_default() {
+                let rel = folder.join(name);
+                let Some(source) = self.orphan(&target, &rel) else {
+                    continue;
+                };
+                let package = source.strip_prefix(&self.root).ok();
+                let package = package.and_then(|p| p.iter().next()?.to_str());
+                // If another package has this file, its own link tells the state.
+                let taken = roots.iter().any(|root| disk::exists(&root.join(&rel)));
+                if let (Some(package), false) = (package, taken) {
+                    let link = self.link(ui, package, &rel);
+                    if self.foreign_above(ui, &link).is_none() {
+                        found.push((package.to_string(), link));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Where the link `target` leads to, if moy or GNU Stow made it and the file
+    /// is gone. A link by hand to another path of the dotfiles is not ours.
+    fn orphan(&self, target: &Path, rel: &Path) -> Option<PathBuf> {
+        let to = fs::read_link(target).ok()?;
+        // Stow makes relative links.
+        let to = clean(&target.parent()?.canonicalize().ok()?.join(to));
+        let mut parts = to.strip_prefix(&self.root).ok()?.components();
+        let package = parts.next()?;
+        if parts.as_path() != rel || package.as_os_str().to_string_lossy().starts_with('.') {
+            return None;
+        }
+        // Only if it is really gone, and not if it just cannot be read.
+        use std::io::ErrorKind::{NotADirectory, NotFound};
+        let gone = fs::symlink_metadata(&to).err()?;
+        matches!(gone.kind(), NotFound | NotADirectory).then_some(to)
     }
 
     pub fn package(&self, ui: &Ui, name: &str) -> Result<Package, String> {
@@ -417,6 +505,11 @@ impl Repo {
             if link.target.canonicalize().ok() == Some(link.source.clone()) {
                 return State::Attached { own: true };
             }
+            if all_shared()
+                && let Some(source) = self.orphan(&link.target, &link.rel)
+            {
+                return State::Orphaned(source);
+            }
             return match fs::read_link(&link.target) {
                 Ok(to) => State::Foreign(link.target.parent().unwrap_or(above).join(to)),
                 Err(e) => State::Blocked(reason(&e)),
@@ -481,8 +574,13 @@ pub fn expand(ui: &Ui, path: &Path) -> Result<PathBuf, String> {
             .map_err(|e| format!("current folder: {}", reason(&e)))?
             .join(path),
     };
+    Ok(clean(&full))
+}
+
+/// Resolve `.` and `..` in the text of a path, without following links.
+fn clean(path: &Path) -> PathBuf {
     let mut clean = PathBuf::new();
-    for part in full.components() {
+    for part in path.components() {
         match part {
             std::path::Component::ParentDir => {
                 clean.pop();
@@ -491,7 +589,7 @@ pub fn expand(ui: &Ui, path: &Path) -> Result<PathBuf, String> {
             part => clean.push(part),
         }
     }
-    Ok(clean)
+    clean
 }
 
 #[cfg(test)]

@@ -164,7 +164,7 @@ linux = ["aerospace"]
 - `.gitignore` is only for git. `moy` does not read it and never links it. For rules of your own that count everywhere, use `~/.config/git/ignore`: git reads it by default, and `moy` links it like any config.
 - The dotfiles folder holds only files. A package with a link inside is reported and not attached.
 - `moy d` also removes the folders it leaves empty.
-- Detach a package before you delete files from it. Otherwise a dead link stays behind, and `moy` no longer knows about it.
+- If you delete or rename a file in `~/.dotfiles`, `moy s` shows its old link as `orphaned`, and the next `moy a` or `moy d` removes it. Run `moy d nvim` before you delete the whole package `nvim`: `moy` only looks into folders that a package still has.
 - Exit codes: `0` fine, `1` error, `2` something was left alone.
 
 ## Build
