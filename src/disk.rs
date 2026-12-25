@@ -2,6 +2,7 @@
 
 use crate::rule::is_rules;
 use crate::term::{reason, show};
+use crate::text;
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
@@ -384,7 +385,7 @@ fn make_folder(dir: &Path, name: &Path) -> Result<(), String> {
 /// it: (path below the folder, source). It is built next to the old link, so
 /// that a failure on the way changes nothing.
 pub fn unfold(folder: &Path, links: &[(PathBuf, PathBuf)]) -> Result<(), String> {
-    let dir = folder.parent().ok_or("no parent folder")?;
+    let dir = folder.parent().ok_or(text::NO_FOLDER)?;
     let fresh = dir.join(format!(".moy-fresh-{}", std::process::id()));
     if exists(&fresh) {
         return Err(format!("{} already exists", show(&fresh)));
@@ -394,7 +395,7 @@ pub fn unfold(folder: &Path, links: &[(PathBuf, PathBuf)]) -> Result<(), String>
         make_folder(&fresh, folder)?;
         for (sub, source) in links {
             let link = fresh.join(sub);
-            let above = link.parent().ok_or("no parent folder")?;
+            let above = link.parent().ok_or(text::NO_FOLDER)?;
             make_folder(above, &folder.join(sub))?;
             make_link(source, &link)?;
         }
@@ -423,7 +424,7 @@ pub fn place(
     undo: &mut Undo,
     make: &dyn Fn(&Path, &Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    let dir = link.parent().ok_or("no parent folder")?;
+    let dir = link.parent().ok_or(text::NO_FOLDER)?;
     if !exists(dir) {
         make_folder(dir, dir)?;
     }
@@ -516,14 +517,14 @@ pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
 
 /// A copy of `from` next to `to`, ready to take its place in one step.
 fn fresh_copy(from: &Path, to: &Path) -> Result<PathBuf, String> {
-    let dir = to.parent().ok_or("no parent folder")?;
+    let dir = to.parent().ok_or(text::NO_FOLDER)?;
     let fresh = dir.join(format!(".moy-fresh-{}", std::process::id()));
     if exists(&fresh) {
         return Err(format!("{} already exists", show(&fresh)));
     }
     let done = copy(from, &fresh).and_then(|()| match same(from, &fresh)? {
         true => sync(&fresh),
-        false => Err("it changed while it was copied".into()),
+        false => Err(text::CHANGED.into()),
     });
     if done.is_err() && exists(&fresh) {
         remove(&fresh)?;
@@ -537,11 +538,11 @@ pub fn renew(source: &Path, target: &Path, undo: &mut Undo) -> Result<PathBuf, S
     let backup = next_backup(target);
     copy_in(source, &backup, undo)?;
     // The only copy of the old version soon.
-    sync_copy(&backup, backup.parent().ok_or("no parent folder")?)?;
+    sync_copy(&backup, backup.parent().ok_or(text::NO_FOLDER)?)?;
     let fresh = fresh_copy(target, source)?;
     let done = match same(source, &backup) {
         Ok(true) => fs::rename(&fresh, source).map_err(|e| at(source, e)),
-        Ok(false) => Err("it changed while it was copied".into()),
+        Ok(false) => Err(text::CHANGED.into()),
         Err(why) => Err(why),
     };
     if done.is_err() {
@@ -557,7 +558,7 @@ pub fn copy_in(from: &Path, to: &Path, undo: &mut Undo) -> Result<(), String> {
     if exists(to) {
         return Err(format!("{} already exists", show(to)));
     }
-    let dir = to.parent().ok_or("no parent folder")?;
+    let dir = to.parent().ok_or(text::NO_FOLDER)?;
     fs::create_dir_all(dir).map_err(|e| at(dir, e))?;
     let done = copy(from, to);
     if exists(to) {

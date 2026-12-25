@@ -10,6 +10,7 @@ mod disk;
 mod repo;
 mod rule;
 mod term;
+mod text;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -48,8 +49,9 @@ fn run(args: Vec<OsString>) -> Result<Outcome, String> {
             Some("--help" | "-h") => help = true,
             Some(s) if s.starts_with('-') => {
                 return Err(format!(
-                    "unknown option {}, run moy for help",
-                    term::plain(s)
+                    "unknown option {}\n{}",
+                    term::plain(s),
+                    text::SEE_HELP
                 ));
             }
             _ => words.push(arg),
@@ -67,7 +69,7 @@ fn run(args: Vec<OsString>) -> Result<Outcome, String> {
     let command = command.to_string_lossy();
     let name = words.next();
     let paths: Vec<PathBuf> = words.map(PathBuf::from).collect();
-    let too_many = || Err("too many arguments, run moy for help".to_string());
+    let too_many = || Err(format!("{}\n{}", text::TOO_MANY, text::SEE_HELP));
 
     if matches!(&*command, "c" | "config") {
         if !paths.is_empty() {
@@ -78,7 +80,7 @@ fn run(args: Vec<OsString>) -> Result<Outcome, String> {
     let name = match name {
         Some(word) => Some(
             word.into_string()
-                .map_err(|_| "a package name must be valid utf-8".to_string())?
+                .map_err(|_| text::NOT_UTF8.to_string())?
                 .trim_end_matches('/')
                 .to_string(),
         ),
@@ -94,8 +96,9 @@ fn run(args: Vec<OsString>) -> Result<Outcome, String> {
         ("s" | "status", name, []) => cmds::status(&ui, name),
         ("s" | "status", ..) => too_many(),
         _ => Err(format!(
-            "unknown command {}, run moy for help",
-            term::plain(&command)
+            "unknown command {}\n{}",
+            term::plain(&command),
+            text::SEE_HELP
         )),
     }
 }

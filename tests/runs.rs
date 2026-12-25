@@ -184,7 +184,7 @@ fn first_run() {
         let ran = home.answer(args, "\n");
         assert_eq!(ran.code, 1);
         has(&ran, "config ~/.dotfiles? [o] okay [s] skip");
-        has(&ran, "run moy c in your dotfiles folder, or moy c [path]");
+        has(&ran, "start: moy c [path]");
         assert_eq!(home.moy(args).code, 1);
         assert_eq!(home.snapshot(), before, "{args}");
     }
@@ -199,7 +199,7 @@ fn first_run() {
         assert_eq!(ran.code, code, "{args}");
         assert!(!ran.out.contains("okay"), "{args} {}", ran.out);
     }
-    has(&home.moy("d"), "moy has no config yet run moy c");
+    has(&home.moy("d"), "no config found yet start: moy c");
     assert_eq!(home.snapshot(), before);
     // After okay the command goes on.
     let ran = home.answer("s", "o\n");
@@ -212,7 +212,7 @@ fn first_run() {
     home.write(".dots/zsh/.zshrc", "z");
     let ran = home.answer("s", "o\n");
     assert_eq!(ran.code, 1);
-    has(&ran, "there is no ~/.dotfiles");
+    has(&ran, "missing ~/.dotfiles");
     let ran = home.answer("", "o\n");
     assert_eq!(ran.code, 0);
     has(&ran, "folder: not set yet");
@@ -235,7 +235,7 @@ fn config_elsewhere() {
     assert_eq!(home.read(".zshrc"), "z");
     assert_eq!(home.moy("c").out, "folder: ~/work/conf\n");
     assert_eq!(home.moy("c ~/work/conf").code, 0);
-    has(&home.moy("c ~/work"), "run moy d first");
+    has(&home.moy("c ~/work"), "first detach: moy d");
 
     // A new folder is only made after okay.
     let home = Home::bare();
@@ -265,7 +265,7 @@ fn config_in_the_current_folder() {
 fn config_after_the_folder_was_moved() {
     let home = Home::with(&[("zsh/.zshrc", "z")]);
     fs::rename(home.at(".dotfiles"), home.at("moved")).unwrap();
-    has(&home.moy("s"), "there is no ~/.dotfiles");
+    has(&home.moy("s"), "missing ~/.dotfiles");
     assert_eq!(home.moy("c ~/moved").code, 0);
     has(&home.moy(""), "folder: ~/moved");
 }
@@ -286,7 +286,7 @@ fn a_user_called_moy() {
     let home = Home(base.at("moy"));
     home.write(".dotfiles/zsh/.zshrc", "z");
     home.write(".config/moy/moy.toml", "");
-    has(&home.moy("s"), "moy has no config yet");
+    has(&home.moy("s"), "no config found yet");
 }
 
 // ------------------------------------------------------------------- attach
@@ -375,7 +375,7 @@ fn conflict_with_a_file() {
         &ran,
         "~/.zshrc already exists [d] diff [t] take [b] back [s] skip",
     );
-    has(&ran, "please answer diff, take, back, skip");
+    has(&ran, "type a letter above");
     has(&ran, "the old one is ~/.zshrc.back");
     assert_eq!(home.read(".zshrc"), "mine");
     assert_eq!(home.read(".zshrc.back"), "old");
@@ -447,7 +447,7 @@ fn diff_shows_the_difference_and_asks_again() {
         "-  2     \tb",
         "-  3     c",
         "+  2     \tx\\u{1b}[31m",
-        "+  3     c   (no line break at the end)",
+        "+  3     c   (no line break after)",
         "",
         "[d] diff",
     ];
@@ -501,12 +501,9 @@ fn diff_of_what_is_no_text() {
     fs::set_permissions(home.at(".zshrc"), fs::Permissions::from_mode(0o755)).unwrap();
     has(
         &home.answer("a app", "d\n"),
-        "- dots ~/.dotfiles/app/.data 3 bytes + home ~/.data 5 bytes not text",
+        "- dots ~/.dotfiles/app/.data 3 bytes + home ~/.data 5 bytes these are not texts",
     );
-    has(
-        &home.answer("a zsh", "d\n"),
-        "the same text, but only one of them is a program",
-    );
+    has(&home.answer("a zsh", "d\n"), "only rights changed");
 }
 
 #[test]
@@ -600,7 +597,7 @@ fn foreign_link() {
         &home.moy("s"),
         "tmux conflict ~/.tmux.conf -> ~/other/tmux.conf",
     );
-    has(&home.moy("d tmux"), "left alone");
+    has(&home.moy("d tmux"), "moy did not link it");
     assert_eq!(home.read(".tmux.conf"), "other");
     assert_eq!(home.all("b\n").code, 0);
     assert_eq!(home.read(".tmux.conf"), "mine");
@@ -615,7 +612,7 @@ fn a_foreign_link_cannot_be_taken() {
     symlink("other", home.at(".tmux.conf")).unwrap();
     let ran = home.all("t\nd\n");
     has(&ran, "[b] back [s] skip");
-    assert_eq!(ran.out.matches("please answer back, skip").count(), 2);
+    assert_eq!(ran.out.matches("type a letter above").count(), 2);
     assert_eq!(home.read(".dotfiles/tmux/.tmux.conf"), "mine");
 }
 
@@ -627,7 +624,7 @@ fn link_inside_the_dotfiles_folder() {
     assert_eq!(ran.code, 2);
     has(&ran, "~/.dotfiles/zsh/.odd is a link");
     assert!(!home.exists(".zshrc") && home.is_link(".gitconfig"));
-    has(&home.moy("s"), "zsh cannot be attached");
+    has(&home.moy("s"), "cannot attach zsh");
 }
 
 #[test]
@@ -722,7 +719,10 @@ fn takes_a_file_and_a_folder() {
     let ran = home.answer("a nvim .config/nvim", "o\n");
     assert_eq!(ran.code, 1, "{}", ran.out);
     has(&ran, "skip lua/ (1 file)");
-    has(&ran, "name one: moy a nvim ~/.config/nvim/lua");
+    has(
+        &ran,
+        "~/.config/nvim has only folders moy a nvim ~/.config/nvim/lua",
+    );
     assert!(!home.exists(".dotfiles/nvim"));
     let ran = home.answer("a nvim .config/nvim/lua/", "o\n");
     assert_eq!(ran.code, 0, "{}", ran.out);
@@ -756,15 +756,15 @@ fn refuses_to_take() {
     symlink("file", home.at(".link")).unwrap();
     let before = home.snapshot();
     for (args, why) in [
-        ("a x ~/.config", "shared by many"),
-        ("a x ~/.ssh", "shared by many"),
-        ("a x ~/.gnupg", "shared by many"),
+        ("a x ~/.config", "is shared choose a part of it"),
+        ("a x ~/.ssh", "is shared choose a part of it"),
+        ("a x ~/.gnupg", "is shared choose a part of it"),
         ("a x ~/.only", "has no files to take"),
         ("a x ~/.link", "is a link"),
         ("a x ~/.nothing", "does not exist"),
-        ("a x /etc/hosts", "not inside your home"),
+        ("a x /etc/hosts", "is not below ~"),
         ("a x ~", "~ is your home folder"),
-        ("a x ~/.dotfiles", "your dotfiles folder is inside it"),
+        ("a x ~/.dotfiles", "dotfiles are inside"),
         ("a x ~/.dotfiles/zsh/.zshrc", ""),
         ("a .x ~/.has", "cannot be a package name"),
         ("a x/y ~/.has", "cannot be a package name"),
@@ -836,7 +836,7 @@ fn takes_several_files() {
     // Without moy nothing more can be detached, and that is said.
     let ran = home.moy("d moy ~/.config/moy/moy.toml ~/.config/moy/other");
     assert_eq!(ran.code, 1);
-    has(&ran, "moy has no config yet");
+    has(&ran, "no config found yet");
 }
 
 #[test]
@@ -854,7 +854,7 @@ fn a_backup_can_be_looked_at_before_undo() {
     let home = Home::with(&[("zsh/.zshrc", "z")]);
     assert_eq!(home.moy("a zsh").code, 0);
     home.write(".zshrc.back", "z");
-    has(&home.answer("d zsh", "d\n"), "both are the same");
+    has(&home.answer("d zsh", "d\n"), "the files are equal");
     // A folder cannot be compared.
     fs::remove_file(home.at(".zshrc.back")).unwrap();
     assert_eq!(home.moy("a zsh").code, 0);
@@ -995,7 +995,7 @@ fn gitignore_is_for_git_and_no_config() {
     for file in [".gitignore", ".config/zsh/.moyignore"] {
         let ran = home.moy(&format!("a zsh ~/{file}"));
         assert_eq!(ran.code, 1, "{}", ran.out);
-        has(&ran, "is not a config");
+        has(&ran, "rules are no config");
     }
     fs::remove_file(home.at(".config/zsh/.moyignore")).unwrap();
     assert_eq!(home.snapshot(), before);
@@ -1259,7 +1259,7 @@ fn a_shared_folder_is_known_in_any_case() {
     let Some(home) = any_case() else { return };
     let ran = home.moy("a abc ~/.CONFIG");
     assert_eq!(ran.code, 1);
-    has(&ran, "~/.config is shared by many programs");
+    has(&ran, "~/.config is shared choose a part of it");
 
     // Not with `home.moy`: these messages have names in capital letters.
     let refused = |package: &str, path: &str| {
@@ -1271,7 +1271,7 @@ fn a_shared_folder_is_known_in_any_case() {
             .unwrap();
         let text = String::from_utf8_lossy(&ran.stdout) + String::from_utf8_lossy(&ran.stderr);
         assert!(
-            text.contains("is shared by many programs"),
+            text.contains("is shared\nchoose a part of it"),
             "{path}: {text}"
         );
         assert_eq!(ran.status.code(), Some(1), "{path}: {text}");
@@ -1509,7 +1509,7 @@ fn a_moy_toml_that_lost_its_link() {
     let home = Home::with(&[("zsh/.zshrc", "z")]);
     fs::remove_file(home.at(".config/moy/moy.toml")).unwrap();
     home.write(".config/moy/moy.toml", "# edited");
-    has(&home.moy("s"), "moy has no config yet");
+    has(&home.moy("s"), "no config found yet");
     let ran = home.answer("c ~/.dotfiles", "b\n");
     assert_eq!(ran.code, 0, "{}", ran.out);
     assert_eq!(home.read(".config/moy/moy.toml.back"), "# edited");
@@ -1551,7 +1551,7 @@ fn detach_and_restore() {
     assert!(!home.exists(".zshrc.back"));
 
     // A real file is never removed.
-    has(&home.moy("d zsh"), "left alone");
+    has(&home.moy("d zsh"), "moy did not link it");
     assert_eq!(home.read(".zshrc"), "old");
 }
 
@@ -1789,7 +1789,7 @@ fn a_link_that_only_looks_like_ours() {
     symlink(home.at("far"), home.at(".dotfiles/abc/.abc")).unwrap();
     fs::create_dir(home.at(".abc")).unwrap();
     symlink(home.at(".dotfiles/abc/.abc/a"), home.at(".abc/a")).unwrap();
-    has(&home.moy("d abc ~/.abc/a"), "left alone");
+    has(&home.moy("d abc ~/.abc/a"), "moy did not link it");
     assert!(home.is_link(".abc/a"));
 
     // The link is inside the dotfiles folder.
@@ -2257,10 +2257,7 @@ fn detaches_one_file() {
         ("d zsh ~/.other", "~/.other is not in the package zsh"),
         ("d zsh ~", "is not in the package"),
         ("d zsh /etc/hosts", "/etc/hosts is not in the package"),
-        (
-            "d zsh ~/.config/zsh",
-            "is a folder, name a file or the package: moy d zsh",
-        ),
+        ("d zsh ~/.config/zsh", "is a folder choose a file of it"),
         ("d nope ~/.zshrc", "no package nope"),
     ] {
         let ran = home.moy(args);
@@ -2408,7 +2405,7 @@ fn dry_run_changes_nothing() {
     // Before the first run it only points to moy c.
     let home = Home::fresh(&[("zsh/.zshrc", "z")]);
     let before = home.snapshot();
-    has(&home.answer("a --dry-run", "o\no\n"), "run moy c");
+    has(&home.answer("a --dry-run", "o\no\n"), "start: moy c");
     has(
         &home.moy("c ~/.dotfiles --dry-run"),
         "moy attach ~/.config/moy",
@@ -2463,7 +2460,7 @@ fn a_folder_that_cannot_be_read_stops_only_its_package() {
     let ran = home.moy("s");
     has(
         &ran,
-        "abc cannot be attached, ~/.dotfiles/abc/.abc: permission denied",
+        "cannot attach abc ~/.dotfiles/abc/.abc: permission denied",
     );
     assert!(!ran.out.contains("os error"), "{}", ran.out);
     has(&ran, "zsh attached ~/.zshrc");
@@ -2580,8 +2577,8 @@ fn wrong_use() {
     ] {
         assert_eq!(home.moy(args).code, 1, "{args}");
     }
-    has(&home.moy("s"), "no packages yet");
-    has(&home.moy("a"), "no packages yet");
+    has(&home.moy("s"), "there is no package moy a [name] [path]");
+    has(&home.moy("a"), "there is no package moy a [name] [path]");
 }
 
 // ----------------------------------------------------------- random actions

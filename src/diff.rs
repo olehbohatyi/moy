@@ -1,5 +1,7 @@
 //! The difference between two texts, line by line.
 
+use crate::text;
+
 /// More changed lines than this are only counted.
 pub const SHOWN: usize = 10;
 
@@ -170,7 +172,7 @@ fn parts(line: &str, other: Option<&str>) -> [String; 3] {
         parts[2].push_str("...");
     }
     if !line.ends_with('\n') {
-        parts[2].push_str("   (no line break at the end)");
+        parts[2] += &format!("   ({})", text::NO_BREAK);
     }
     parts
 }
@@ -207,7 +209,7 @@ mod tests {
         assert_eq!(shown("a b\n", "a b c\n"), ["-1 a b[]", "+1 a b[ c]"]);
         assert_eq!(
             shown("a\n", "a"),
-            ["-1 a[]", "+1 a[]   (no line break at the end)"]
+            ["-1 a[]", "+1 a[]   (no line break after)"]
         );
         assert_eq!(
             shown("a b\nc d\n", "x\n"),

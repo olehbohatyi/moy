@@ -40,7 +40,14 @@ All output is in small letters, except names of the user's files. Paths in the h
 | Answers | 4 | `okay` `skip` `diff` `take` `back` `undo` `redo` |
 | Moving a folder in | 4 | `here` `skip` `stay` |
 
-Every line of the help has 19 characters when the folder is `~/.dotfiles` and the version has five:
+Every phrase that is always the same has 19 characters. They are together in `text.rs`, and a test counts them. A phrase with a name or a path is short, and what to do next is a line of its own:
+
+```
+~/.config is shared
+choose a part of it
+```
+
+Every line of the help has 19 characters too, when the folder is `~/.dotfiles` and the version has five:
 
 ```
 stable: moy @ 0.1.2
@@ -314,7 +321,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 ## 9. Technical
 
 - Rust, edition 2024, no third-party crates. The version is pinned in `rust-toolchain.toml`, for CI and the release too, and updated by hand.
-- `main.rs` arguments, `cmds.rs` the commands, `repo.rs` folder, packages and states, `disk.rs` changes on disk, `diff.rs` the difference between two texts, `cnfg.rs` `moy.toml`, `rule.rs` `.moyignore`, `term.rs` output and questions. File names have four letters.
+- `main.rs` arguments, `cmds.rs` the commands, `repo.rs` folder, packages and states, `disk.rs` changes on disk, `diff.rs` the difference between two texts, `cnfg.rs` `moy.toml`, `rule.rs` `.moyignore`, `term.rs` output and questions, `text.rs` the phrases that are always the same. File names have four letters.
 - Unit tests next to the code. `tests/runs.rs` runs the real binary in a temporary home folder. One test there does random things, and every command of `moy` among them has to keep the content of every file somewhere.
 - Only macOS on Intel is supported, built for 10.12 and later. CI, tests and the release use only this system, like `boy`.
 - The Linux parts of the code stay, but are not tested or released for now.
@@ -417,11 +424,13 @@ One milestone per heading, one issue per row, in this order.
 | 26 | Repair the links after the dotfiles folder has moved | `mv`, `moy c [path]` and `moy a` are enough | pull request |
 | 27 | Fix small faults in status, detach and help | One unreadable folder does not stop the rest, `moy` shows the help also when the first run is skipped | pull request |
 | 28 | Take several files, name new files, compare a backup | `moy a nvim ~/.config/nvim/*.lua` works, `moy s` gives names, `moy d` offers `diff` | pull request |
+| 29 | Give fixed phrases 19 characters | A test counts them | pull request |
 
 ### Later, if needed
 
 | Idea | Note |
 |---|---|
+| Design the colors of the output | One meaning for each color, the same in `boy`. Until then they stay as they are |
 | Switch to another folder with `moy c [path]` | Today: `moy d`, then `moy c [path]`. A folder that was moved needs no `moy d` |
 | Binaries for Linux and Apple Silicon | Turn the CI and release jobs into a matrix |
 | Publish on crates.io | GitHub Releases is enough for now |

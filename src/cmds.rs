@@ -7,19 +7,17 @@ use crate::disk::{self, Undo};
 use crate::repo::{self, Link, Package, Repo, State};
 use crate::rule;
 use crate::term::{self, Ui, plain, reason};
+use crate::text;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// How many files of one kind a question lists. --dry-run lists all.
 const LISTED: usize = 20;
 
-const HINT: &str = "run moy c in your dotfiles folder, or moy c [path]";
 /// How many new files and folders of one folder `moy s` names.
 const NAMED: usize = 3;
 
-const NO_CONFIG: &str = "moy has no config yet";
 const USUAL: &str = ".dotfiles";
-const NO_CHANGE: &str = "\nnothing changed yet";
 
 struct Run<'a> {
     ui: &'a Ui,
@@ -61,11 +59,11 @@ fn open(ui: &Ui) -> Result<Repo, String> {
         return Ok(repo);
     }
     if !ui.home.join(USUAL).is_dir() {
-        return Err(format!("there is no ~/.dotfiles\n{HINT}"));
+        return Err(format!("{}\n{}", text::NO_USUAL, text::START));
     }
     // The hint also tells `each` that there is no use in the next path.
-    let (repo, _) = offer(ui).map_err(|why| format!("{why}\n{HINT}"))?;
-    repo.ok_or(format!("{NO_CONFIG}\n{HINT}"))
+    let (repo, _) = offer(ui).map_err(|why| format!("{why}\n{}", text::START))?;
+    repo.ok_or(format!("{}\n{}", text::NO_CONFIG, text::START))
 }
 
 /// Ask to use ~/.dotfiles. No folder if it is not there, or not wanted.
@@ -74,7 +72,7 @@ fn offer(ui: &Ui) -> Result<(Option<Repo>, Outcome), String> {
     if !usual.is_dir() || !ui.can_ask() {
         return Ok((None, Outcome::Good));
     }
-    ui.say("config ~/.dotfiles?");
+    ui.say(text::CONFIG_USUAL);
     if ui.ask(&["okay", "skip"], "skip") == "skip" {
         return Ok((None, Outcome::Left));
     }
@@ -86,7 +84,7 @@ fn offer(ui: &Ui) -> Result<(Option<Repo>, Outcome), String> {
 
 /// Without a config there is nothing to detach, so nothing is offered either.
 fn configured(ui: &Ui) -> Result<Repo, String> {
-    Repo::configured(ui).ok_or(format!("{NO_CONFIG}\n{HINT}"))
+    Repo::configured(ui).ok_or(format!("{}\n{}", text::NO_CONFIG, text::START))
 }
 
 /// `moy c [path]`
@@ -96,7 +94,7 @@ pub fn config(ui: &Ui, path: Option<PathBuf>) -> Result<Outcome, String> {
     if let Some(repo) = Repo::configured(ui) {
         ui.say(&format!("folder: {}", ui.show(&repo.root)));
         if given && path.canonicalize().ok() != Some(repo.root) {
-            return Err("to use another folder, run moy d first".into());
+            return Err(text::DETACH_FIRST.into());
         }
         return Ok(Outcome::Good);
     }
@@ -104,7 +102,7 @@ pub fn config(ui: &Ui, path: Option<PathBuf>) -> Result<Outcome, String> {
     let shown = ui.show(&path);
     if !disk::exists(&path) {
         if ui.dry {
-            ui.say(&format!("make {shown}\n{NO_CHANGE}"));
+            ui.say(&format!("make {shown}\n\n{}", text::NO_CHANGE));
             return Ok(Outcome::Good);
         }
         ui.say(&format!("create {shown}?"));
@@ -154,7 +152,7 @@ fn configure(ui: &Ui, repo: Repo) -> Result<Outcome, String> {
             if ui.dry {
                 run.plan("attach", "moy", &own);
                 run.detail(&format!("make {}", ui.show(&file)));
-                ui.say(NO_CHANGE);
+                ui.say(&format!("\n{}", text::NO_CHANGE));
                 return Ok(run.worst);
             }
             fs::create_dir_all(run.repo.own_folder())
@@ -169,7 +167,7 @@ fn configure(ui: &Ui, repo: Repo) -> Result<Outcome, String> {
         }
     }
     if ui.dry {
-        ui.say(NO_CHANGE);
+        ui.say(&format!("\n{}", text::NO_CHANGE));
     }
     Ok(run.worst)
 }
@@ -303,13 +301,13 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
                 run.row(&package.name, link, &state);
             }
         }
-        ui.say(NO_CHANGE);
+        ui.say(&format!("\n{}", text::NO_CHANGE));
         return Ok(run.worst);
     }
     if open.is_empty() {
         return Ok(run.worst);
     }
-    ui.say("\nattach all of them?");
+    ui.say(&format!("\n{}", text::ATTACH_ALL));
     if ui.ask(&["okay", "skip"], "skip") == "skip" {
         return Ok(Outcome::Left);
     }
@@ -340,14 +338,14 @@ pub fn attach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
     let mut run = Run::new(ui, repo, std::slice::from_ref(&package));
     if !run.warn_bad(&package) {
         if run.all_left(&package) {
-            ui.say("nothing to link now");
+            ui.say(text::NO_LINKS);
         }
         for link in &package.links {
             run.attach_listed(name, link);
         }
     }
     if ui.dry {
-        ui.say(NO_CHANGE);
+        ui.say(&format!("\n{}", text::NO_CHANGE));
     }
     Ok(run.worst)
 }
@@ -370,7 +368,7 @@ pub fn each(
                 done = true;
             }
             // Without a config each path would ask again, or fail the same way.
-            Err(why) if paths.len() == 1 || why.ends_with(HINT) => return Err(why),
+            Err(why) if paths.len() == 1 || why.ends_with(text::START) => return Err(why),
             Err(why) => {
                 term::err(&why);
                 worst = Outcome::Failed;
@@ -378,7 +376,7 @@ pub fn each(
         }
     }
     if ui.dry && done {
-        ui.say(NO_CHANGE);
+        ui.say(&format!("\n{}", text::NO_CHANGE));
     }
     Ok(worst)
 }
@@ -389,16 +387,14 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
         return Err(format!("{name:?} cannot be a package name"));
     }
     let path = repo::expand(ui, path)?;
-    let rel = repo::below_home(ui, &path)
-        .ok_or_else(|| format!("{} is not inside your home folder", ui.show(&path)))?;
+    let rel =
+        repo::below_home(ui, &path).ok_or_else(|| format!("{} is not below ~", ui.show(&path)))?;
     if rel.as_os_str().is_empty() {
-        return Err("~ is your home folder, choose something inside it".into());
+        return Err(format!("~ is your home folder\n{}", text::PART));
     }
     let shown = ui.show(&ui.home.join(&rel));
     if repo::is_shared(&rel) {
-        return Err(format!(
-            "{shown} is shared by many programs, choose something inside it"
-        ));
+        return Err(format!("{shown} is shared\n{}", text::PART));
     }
 
     let repo = open(ui)?;
@@ -419,10 +415,7 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     let in_package = disk::exists(&link.source);
     let file = rel.file_name().unwrap_or_default();
     if rule::is_rules(file) {
-        let file = file.to_string_lossy();
-        return Err(format!(
-            "{shown}: {file} is not a config, moy never links it"
-        ));
+        return Err(format!("{shown}\n{}", text::RULES));
     }
     let folder = link.source.is_dir() || matches!(state, State::Folder);
     let ask = if folder { rel.join("") } else { rel.clone() };
@@ -438,8 +431,9 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
             State::Detached => return Err(format!("{shown} does not exist")),
             State::Foreign(to) | State::Orphaned(to) => {
                 return Err(format!(
-                    "{shown} is a link to {}, moy takes only files and folders",
-                    ui.show(to)
+                    "{shown} is a link to {}\n{}",
+                    ui.show(to),
+                    text::NO_FILE
                 ));
             }
             State::Blocked(why) => return Err(format!("{shown}: {why}")),
@@ -486,7 +480,7 @@ fn take_folder(
         if let Some((inner, _)) = news.skips.first() {
             let inner = ui.show(&folder.target.join(inner));
             return Err(format!(
-                "{shown} has only folders to take, name one: moy a {} {inner}",
+                "{shown} has only folders\nmoy a {} {inner}",
                 plain(name)
             ));
         }
@@ -525,8 +519,9 @@ fn take_folder(
 fn check_can_take(ui: &Ui, link: &Link) -> Result<(), String> {
     if !link.target.is_file() {
         return Err(format!(
-            "{} is not a plain file, moy takes only files and folders",
-            ui.show(&link.target)
+            "{} is not a plain file\n{}",
+            ui.show(&link.target),
+            text::NO_FILE
         ));
     }
     Ok(())
@@ -580,10 +575,12 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
     // Conflicts are not ours, so they do not count here.
     run.worst = if bad { Outcome::Left } else { Outcome::Good };
     if !ui.dry {
-        ui.say(match bad {
-            true => "\ndetach all but moy?\nyour files are safe",
-            false => "\ndetach all and moy?\nyour files are safe\nmoy will start anew",
-        });
+        let lines: &[_] = match bad {
+            true => &[text::DETACH_REST, text::FILES_SAFE],
+            false => &[text::DETACH_ALL, text::FILES_SAFE, text::START_ANEW],
+        };
+        ui.say("");
+        lines.iter().for_each(|line| ui.say(line));
         if ui.ask(&["okay", "skip"], "skip") == "skip" {
             return Ok(Outcome::Left);
         }
@@ -592,7 +589,7 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
         run.detach_link(&package.name, link);
     }
     if ui.dry {
-        ui.say(NO_CHANGE);
+        ui.say(&format!("\n{}", text::NO_CHANGE));
     }
     Ok(run.worst)
 }
@@ -606,7 +603,7 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
         // There may be a link in the place of a file that was attached.
         ui.say(why);
     } else if run.all_left(&package) {
-        ui.say("nothing is attached");
+        ui.say(text::NO_ATTACHED);
     }
     for link in &package.links {
         if !is_left(link, &run.repo.state(ui, link)) {
@@ -614,9 +611,9 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
         }
     }
     if ui.dry {
-        ui.say(NO_CHANGE);
+        ui.say(&format!("\n{}", text::NO_CHANGE));
     } else if name == "moy" && run.worst == Outcome::Good {
-        ui.say("moy will start anew");
+        ui.say(text::START_ANEW);
     }
     if package.bad.is_some() {
         run.note(Outcome::Left);
@@ -645,16 +642,13 @@ pub fn detach_file(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> 
         return Err(format!("{} is linked as a whole", ui.show(&folder.target)));
     }
     if link.source.is_dir() {
-        return Err(format!(
-            "{shown} is a folder, name a file or the package: moy d {}",
-            plain(name)
-        ));
+        return Err(format!("{shown} is a folder\n{}", text::FILE_OF));
     }
     let mut run = Run::new(ui, repo, std::slice::from_ref(&package));
     run.detach_link(name, &link);
     let own = name == "moy" && Path::new(repo::OWN).join(repo::TOML).starts_with(rel);
     if !ui.dry && own && run.worst == Outcome::Good {
-        ui.say("moy will start anew");
+        ui.say(text::START_ANEW);
     }
     Ok(run.worst)
 }
@@ -723,7 +717,8 @@ impl<'a> Run<'a> {
 
     fn hint_if_empty(&self, packages: &[Package]) {
         if packages.iter().all(|p| p.name == "moy") {
-            self.ui.say("no packages yet, add one: moy a zsh ~/.zshrc");
+            self.ui.say(text::NO_PACKAGE);
+            self.ui.say(text::ADD);
         }
     }
 
@@ -807,7 +802,7 @@ impl<'a> Run<'a> {
             return false;
         };
         let name = plain(&package.name);
-        self.ui.say(&format!("{name} cannot be attached, {why}"));
+        self.ui.say(&format!("cannot attach {name}\n{why}"));
         self.note(Outcome::Left);
         true
     }
@@ -823,7 +818,7 @@ impl<'a> Run<'a> {
             let answer = self.ui.ask(&["redo", "undo"], "undo");
             // Also before a redo, so that it starts from a clean state.
             if let Err(why) = undo.run() {
-                self.ui.say(&format!("could not undo\n{why}"));
+                self.ui.say(&format!("{}\n{why}", text::NO_UNDO));
                 if let Some((now, was)) = &undo.moved {
                     let (now, was) = (self.ui.show(now), self.ui.show(was));
                     self.ui.say(&format!("your {was} is safe as {now}"));
@@ -859,7 +854,7 @@ impl<'a> Run<'a> {
         let done = self.attempt(&format!("take {}", ui.show(&link.target)), |undo| {
             disk::copy_in(&link.target, &link.source, undo)?;
             if !disk::same(&link.target, &link.source)? {
-                return Err("it changed while it was copied".into());
+                return Err(text::CHANGED.into());
             }
             kept = disk::replace_same(&self.repo.root, &link.source, &link.target, undo)?;
             Ok(())
@@ -1044,8 +1039,8 @@ impl<'a> Run<'a> {
         };
         if ours == new {
             return ui.say(match disk::same(names[0].2, names[1].2) {
-                Ok(true) => "both are the same",
-                _ => "the same text, but only one of them is a program",
+                Ok(true) => text::EQUAL,
+                _ => text::RIGHTS,
             });
         }
         let texts = [ours, new].map(|text| std::str::from_utf8(text).ok());
@@ -1055,14 +1050,14 @@ impl<'a> Run<'a> {
                 let line = format!("{}   {size}", ui.show(path));
                 ui.change(*sign, &format!("{name}   "), [&line, "", ""]);
             }
-            return ui.say("\nnot text\n");
+            return ui.say(&format!("\n{}\n", text::NO_TEXT));
         };
         for (sign, name, path) in names {
             ui.change(sign, &format!("{name}   "), [&ui.show(path), "", ""]);
         }
         ui.say("");
         let Some((lines, all)) = diff::lines(old, now) else {
-            return ui.say("too many changes to show\n");
+            return ui.say(&format!("{}\n", text::TOO_LONG));
         };
         let last = lines.iter().map(|line| line.number).max();
         let width = last.unwrap_or(0).to_string().len().max(2);
@@ -1167,7 +1162,7 @@ impl<'a> Run<'a> {
             _ => {
                 self.row(package, link, &state);
                 self.note(Outcome::Left);
-                return ui.say("left alone, moy did not attach it");
+                return ui.say(text::NOT_OURS);
             }
         };
 

@@ -4,6 +4,7 @@ use crate::cnfg;
 use crate::disk;
 use crate::rule::{self, Rules};
 use crate::term::{Ui, reason};
+use crate::text;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -335,7 +336,7 @@ impl Repo {
         let stray = disk::find(&dir, &|_, meta| meta.is_symlink());
         let why = |stray: &PathBuf| {
             let stray = ui.show(stray);
-            format!("{stray} is a link, the dotfiles folder holds only files")
+            format!("{stray} is a link\n{}", text::ONLY_FILES)
         };
         let mut package = Package {
             bad: stray.as_ref().map(why),
@@ -534,7 +535,7 @@ impl Repo {
             above = dir.parent();
         }
         let Some(above) = above else {
-            return State::Blocked("no folder above it".into());
+            return State::Blocked(text::NO_FOLDER.into());
         };
         if !above.is_dir() {
             return State::Blocked(format!("{} is not a folder", ui.show(above)));
@@ -580,7 +581,7 @@ impl Repo {
         if let Ok(real) = link.target.canonicalize()
             && self.root.starts_with(real)
         {
-            return State::Blocked("your dotfiles folder is inside it".into());
+            return State::Blocked(text::DOTS_INSIDE.into());
         }
         if meta.is_dir() {
             State::Folder
