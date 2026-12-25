@@ -287,7 +287,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 
 ### 8.11 The old way (deprecated)
 
-`moy` 0.1.0 linked a folder as a whole, unless it was in a list of shared folders. That code is still there, marked as `deprecated`, with its answer `take` and the lists `same` and `diff`. `MOY_LIST=1` switches it on, and `tests/list.rs` tests it. It is removed in a later version, once files only has proven itself.
+`moy` 0.1.0 linked a folder as a whole, unless it was in a list of shared folders. That code is still there, marked as `deprecated`, with its answer `take` for a folder and the lists `same` and `diff`. The answers `diff` and `take` for two files are not part of it and stay. `MOY_LIST=1` switches it on, and `tests/list.rs` tests it. It is removed in a later version, once files only has proven itself.
 
 ## 9. Technical
 

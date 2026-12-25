@@ -913,8 +913,9 @@ impl<'a> Run<'a> {
 
     /// Something else is in the way.
     ///
-    /// deprecated: comparing folders and the answer take, which only happen
-    /// with MOY_LIST=1. Otherwise `link` is always a file.
+    /// deprecated: comparing folders, and the answer take for a folder. This only
+    /// happens with MOY_LIST=1, otherwise `link` is always a file. The answers
+    /// diff and take for two files stay.
     fn solve_conflict(&mut self, package: &str, link: &Link, state: &State) {
         let ui = self.ui;
         let path = ui.show(&link.target);
@@ -930,7 +931,10 @@ impl<'a> Run<'a> {
             }
         }
         // Two files: which one is wanted?
-        let files = repo::all_shared() && matches!(state, State::File) && link.source.is_file();
+        let files = repo::all_shared()
+            && matches!(state, State::File)
+            && link.source.is_file()
+            && link.target.is_file();
         let mut words = if files {
             vec!["diff", "take", "back"]
         } else {
@@ -1044,10 +1048,7 @@ impl<'a> Run<'a> {
         let text = match ran {
             // 1 means that there is a difference.
             Ok(ran) if ran.status.code() == Some(1) => ran.stdout,
-            Ok(ran) => {
-                let why = String::from_utf8_lossy(&ran.stderr);
-                return ui.say(&format!("diff failed\n{}", why.trim()));
-            }
+            Ok(_) => return ui.say("diff failed"),
             Err(e) => return ui.say(&format!("cannot run diff: {}", reason(&e))),
         };
         for (sign, path) in names {

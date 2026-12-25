@@ -451,6 +451,17 @@ fn diff_shows_the_difference_and_asks_again() {
 }
 
 #[test]
+fn what_is_no_file_cannot_be_compared() {
+    // Reading a pipe would wait forever.
+    let home = Home::with(&[("app/.pipe", "mine")]);
+    let made = Command::new("mkfifo").arg(home.at(".pipe")).status();
+    assert!(made.unwrap().success());
+    let ran = home.answer("a app", "s\n");
+    assert_eq!(ran.code, 2, "{}", ran.out);
+    has(&ran, "~/.pipe already exists [b] back [s] skip");
+}
+
+#[test]
 fn diff_of_what_is_no_text() {
     let home = Home::with(&[("app/.data", "a\0b"), ("zsh/.zshrc", "same")]);
     home.write(".data", "a\0bcd");
