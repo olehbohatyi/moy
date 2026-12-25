@@ -120,33 +120,29 @@ impl Rule {
         let only_name = !line.contains(&b'/');
         let line = line.strip_prefix(b"/").unwrap_or(line);
 
-        // Git compares what is before the first special character on its own.
-        // So `a**/b` is `a`, and then `**/b` as if it were at the start.
-        let special = |b: &u8| matches!(b, b'*' | b'?' | b'[' | b'\\');
-        let (plain, rest) = line.split_at(line.iter().position(special).unwrap_or(line.len()));
         let fold = |b: &u8| if any_case { b.to_ascii_lowercase() } else { *b };
-        let mut parts: Vec<Part> = plain.iter().map(|b| Part::Byte(fold(b))).collect();
+        let mut parts = Vec::new();
         let mut at = 0;
-        while let Some(byte) = rest.get(at) {
+        while let Some(byte) = line.get(at) {
             at += 1;
             match byte {
                 b'\\' => {
-                    parts.push(Part::Byte(*rest.get(at)?));
+                    parts.push(Part::Byte(*line.get(at)?));
                     at += 1;
                 }
                 b'?' => parts.push(Part::Any),
                 b'[' => {
-                    let (set, end) = set(rest, at, any_case)?;
+                    let (set, end) = set(line, at, any_case)?;
                     parts.push(Part::Set(Box::new(set)));
                     at = end;
                 }
                 b'*' => {
                     let start = at - 1;
-                    while rest.get(at) == Some(&b'*') {
+                    while line.get(at) == Some(&b'*') {
                         at += 1;
                     }
-                    let whole = at - start > 1 && (start == 0 || rest[start - 1] == b'/');
-                    let next = &rest[at..];
+                    let whole = at - start > 1 && (start == 0 || line[start - 1] == b'/');
+                    let next = &line[at..];
                     if whole && next.starts_with(b"/") {
                         parts.extend([Part::Maybe, Part::Stars, Part::Byte(b'/')]);
                         at += 1;
@@ -372,6 +368,15 @@ mod tests {
         "\u{439}", "\r",
     ];
 
+    /// `a**/b` is `a*/b`: only next to slashes `**` goes through folders. Old
+    /// versions of git, like the one of Apple, get this wrong if nothing
+    /// special is before it.
+    fn is_misread(rule: &str) -> bool {
+        let rule = rule.trim_start_matches('!');
+        let special = rule.find(['*', '?', '[', '\\']).unwrap_or(0);
+        special > 0 && rule[special..].starts_with("**") && !rule[..special].ends_with('/')
+    }
+
     /// Git gets a folder without the slash, and sees on the disk what it is.
     fn bare(path: &Path) -> &[u8] {
         let path = path.as_os_str().as_bytes();
@@ -391,6 +396,12 @@ mod tests {
         fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
         let mut dice = Dice(start);
         let mut asked: Vec<(PathBuf, bool, String)> = Vec::new();
+        // Is it an old git?
+        fs::create_dir_all(tree.join("old")).unwrap();
+        fs::write(tree.join("old/.gitignore"), "a**/b").unwrap();
+        let old = Path::new("old/a/x/b");
+        asked.push((old.into(), false, String::new()));
+        let mut misread = std::collections::HashSet::new();
         for case in 0..cases {
             let mut rules = Rules::default();
             let mut told = String::new();
@@ -400,6 +411,9 @@ mod tests {
                     continue;
                 }
                 let lines: Vec<String> = (0..=dice.below(5)).map(|_| dice.rule()).collect();
+                if lines.iter().any(|l| l.split('\n').any(is_misread)) {
+                    misread.insert(PathBuf::from(case.to_string()));
+                }
                 let text = lines.join("\n");
                 fs::create_dir_all(top.join(dir)).unwrap();
                 fs::write(top.join(dir).join(".gitignore"), &text).unwrap();
@@ -463,6 +477,10 @@ mod tests {
         let git_says: std::collections::HashSet<&[u8]> = done.stdout.split(|b| *b == 0).collect();
         let _ = fs::remove_dir_all(&temp);
 
+        if git_says.contains(bare(old)) {
+            asked.retain(|(path, ..)| !misread.iter().any(|case: &PathBuf| path.starts_with(case)));
+            asked.retain(|(path, ..)| path != old);
+        }
         let wrong: Vec<String> = asked
             .iter()
             .filter(|(path, ours, _)| git_says.contains(bare(path)) != *ours)
@@ -491,6 +509,21 @@ mod tests {
                 ignored * 10 > others && others * 10 > ignored,
                 "{ignored} {others}"
             );
+        }
+    }
+
+    #[test]
+    fn two_stars_go_through_folders_only_next_to_slashes() {
+        for (rule, yes, no) in [
+            ("a**/b", "ax/b", "a/x/b"),
+            ("a/**/b", "a/x/y/b", "ax/b"),
+            ("**/a/b", "x/y/a/b", "x/a/y/b"),
+            ("a/**", "a/x/y", "x/a/y"),
+        ] {
+            let mut rules = Rules::default();
+            rules.add(Path::new(""), rule.as_bytes(), true);
+            assert!(rules.ignored(Path::new(yes)), "{rule} {yes}");
+            assert!(!rules.ignored(Path::new(no)), "{rule} {no}");
         }
     }
 
