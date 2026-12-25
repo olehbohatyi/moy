@@ -124,6 +124,13 @@ take 1 file into ~/.dotfiles/abc/.abc?
 
 These stay where they are: what is in `.moyignore`, links and a nested `.git`. If a program keeps its own files directly in the folder, add yours one by one, or list the others in `.moyignore`.
 
+## Secrets
+
+`moy` has no support for files with secrets yet, and it does not look for them. So keep keys and passwords out of your dotfiles, above all if they are public.
+
+> [!TIP]
+> If your dotfiles are on GitHub, let it watch out for you. Open `Settings`, `Advanced Security` in your repository and turn on `Secret Protection` and `Push protection`. GitHub then stops a push when it finds a key or token it knows. This is free for public repositories, and the repository of `moy` uses it too. [More about it](https://docs.github.com/en/code-security/secret-scanning/introduction/about-push-protection)
+
 ## Coming from 0.1.0
 
 `moy` 0.1.0 and GNU Stow link whole folders. The next `moy a` turns such a link into a normal folder with a link for each file. Everything in the package gets a link then, so first delete from the package what a program has written into it, or list it in `.moyignore`.
@@ -159,7 +166,6 @@ linux = ["aerospace"]
 
 - Your files are not lost: what is in the way becomes `.back`. Only something identical to the file in the package is replaced without a question.
 - After `moy d` your configs stay in the dotfiles folder. Unless `undo` brings back a `.back`, a program has no config until you attach it again.
-- `moy` does not look for secrets. Check for keys and passwords before you add files, above all if your dotfiles are public.
 - `moy` finds your dotfiles folder through the link `~/.config/moy/moy.toml`. Edit the file in `~/.dotfiles`: an editor that replaces files would replace the link.
 - `.gitignore` is only for git. `moy` does not read it and never links it. For rules of your own that count everywhere, use `~/.config/git/ignore`: git reads it by default, and `moy` links it like any config.
 - The dotfiles folder holds only files. A package with a link inside is reported and not attached.
