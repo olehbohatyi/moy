@@ -1070,6 +1070,318 @@ fn detach_everything() {
     has(&home.moy(""), "moy has no config yet");
 }
 
+// --------------------------------------------------------------- dead links
+
+/// Two files in ~/.config/abc, attached.
+fn two_attached() -> Home {
+    let home = Home::with(&[("abc/.config/abc/a", "one"), ("abc/.config/abc/b", "two")]);
+    assert_eq!(home.all("").code, 0);
+    home
+}
+
+#[test]
+fn a_deleted_file_leaves_no_dead_link() {
+    let home = two_attached();
+    fs::remove_file(home.at(".dotfiles/abc/.config/abc/a")).unwrap();
+    let ran = home.moy("s");
+    has(
+        &ran,
+        "abc orphaned ~/.config/abc/a\nabc attached ~/.config/abc/b",
+    );
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(!ran.out.contains("found new"), "{}", ran.out);
+
+    let before = home.snapshot();
+    has(&home.moy("a --dry-run"), "abc detach ~/.config/abc/a");
+    assert_eq!(before, home.snapshot());
+    // Without okay nothing happens.
+    assert_eq!(home.answer("a", "skip\n").code, 2);
+    assert_eq!(before, home.snapshot());
+
+    assert_eq!(home.all("").code, 0);
+    assert!(!home.exists(".config/abc/a"));
+    assert!(home.is_link(".config/abc/b"));
+    assert!(!home.moy("s").out.contains("orphaned"));
+}
+
+#[test]
+fn a_renamed_file_gets_a_new_link() {
+    let home = two_attached();
+    let at = |name: &str| home.at(&format!(".dotfiles/abc/.config/abc/{name}"));
+    fs::rename(at("a"), at("c")).unwrap();
+    let ran = home.moy("s");
+    has(&ran, "abc orphaned ~/.config/abc/a");
+    has(&ran, "abc detached ~/.config/abc/c");
+    let ran = home.moy("a abc");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(!home.exists(".config/abc/a"));
+    assert_eq!(home.read(".config/abc/c"), "one");
+}
+
+#[test]
+fn a_renamed_package_needs_no_question() {
+    let home = two_attached();
+    fs::rename(home.at(".dotfiles/abc"), home.at(".dotfiles/xyz")).unwrap();
+    let ran = home.moy("s");
+    has(&ran, "xyz orphaned ~/.config/abc/a");
+    assert!(!ran.out.contains("conflict"), "{}", ran.out);
+    has(&home.moy("a --dry-run"), "xyz attach ~/.config/abc/a");
+    let ran = home.moy("a xyz");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(home.read(".config/abc/a"), "one");
+    has(&home.moy("s"), "xyz attached ~/.config/abc/a");
+}
+
+/// The same with one link for the whole folder, by moy 0.1.0 or GNU Stow.
+#[test]
+fn a_renamed_package_with_an_old_folder_link() {
+    let home = Home::with(&[("xyz/.abc/a", "one"), ("xyz/.abc/b", "two")]);
+    symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+    let ran = home.moy("s");
+    has(&ran, "xyz detached ~/.abc (old folder link, 2 files)");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    let ran = home.all("");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(!home.is_link(".abc"));
+    assert_eq!(home.read(".abc/a"), "one");
+
+    // Or detach it: only the link goes.
+    let home = Home::with(&[("xyz/.abc/a", "one")]);
+    symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+    assert_eq!(home.moy("d xyz").code, 0);
+    assert!(!home.exists(".abc"));
+    assert_eq!(home.read(".dotfiles/xyz/.abc/a"), "one");
+}
+
+#[test]
+fn an_empty_folder_of_a_package_hides_no_dead_link() {
+    let home = Home::with(&[("xyz/.other", "x")]);
+    fs::create_dir(home.at(".dotfiles/xyz/.abc")).unwrap();
+    symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+    has(&home.moy("s"), "abc orphaned ~/.abc");
+    assert_eq!(home.all("").code, 0);
+    assert!(!home.exists(".abc"));
+}
+
+#[test]
+fn attach_removes_dead_links_of_what_it_does_not_attach() {
+    // Another package has the file now, but ignores it or is skipped.
+    let toml = "[skip]\nmacos = [\"xyz\"]\nlinux = [\"xyz\"]\n";
+    for (file, text) in [
+        ("xyz/.moyignore", ".abc"),
+        ("moy/.config/moy/moy.toml", toml),
+    ] {
+        let home = Home::with(&[("abc/.abc", "one"), ("abc/.other", "x")]);
+        assert_eq!(home.all("").code, 0);
+        fs::remove_file(home.at(".dotfiles/abc/.abc")).unwrap();
+        home.write(".dotfiles/xyz/.abc", "two");
+        home.write(&format!(".dotfiles/{file}"), text);
+        has(&home.moy("s"), "xyz orphaned ~/.abc");
+        has(&home.moy("a --dry-run"), "xyz detach ~/.abc");
+        let ran = home.all("");
+        assert_eq!(ran.code, 0, "{}", ran.out);
+        assert!(!home.exists(".abc"), "{file}");
+        assert!(!home.moy("s").out.contains("orphaned"));
+    }
+}
+
+#[test]
+fn attach_removes_a_dead_folder_link_of_what_it_does_not_attach() {
+    let toml = "[skip]\nmacos = [\"xyz\", \"two\"]\nlinux = [\"xyz\", \"two\"]\n";
+    for (file, text) in [
+        ("xyz/.moyignore", ".abc/"),
+        ("moy/.config/moy/moy.toml", toml),
+    ] {
+        let home = Home::with(&[("xyz/.abc/a", "one"), ("xyz/.abc/b", "two")]);
+        home.write(&format!(".dotfiles/{file}"), text);
+        if file.starts_with("moy") {
+            home.write(".dotfiles/two/.abc/c", "three");
+        }
+        symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+        let ran = home.moy("a --dry-run");
+        assert_eq!(
+            ran.out.matches("detach   ~/.abc\n").count(),
+            1,
+            "{}",
+            ran.out
+        );
+        let ran = home.all("");
+        assert_eq!(ran.code, 0, "{}", ran.out);
+        assert!(!home.exists(".abc"), "{file}: {}", ran.out);
+    }
+
+    // Some files are wanted: they get their links.
+    let home = Home::with(&[("xyz/.abc/a", "one"), ("xyz/.abc/b", "two")]);
+    home.write(".dotfiles/xyz/.moyignore", ".abc/a");
+    symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+    assert_eq!(home.moy("a xyz").code, 0);
+    assert!(!home.exists(".abc/a"));
+    assert!(home.is_link(".abc/b"));
+}
+
+#[test]
+fn a_dead_folder_link_that_another_package_opens() {
+    let toml = "[skip]\nmacos = [\"xyz\"]\nlinux = [\"xyz\"]\n";
+    for (file, text) in [
+        ("xyz/.moyignore", ".abc/a"),
+        ("moy/.config/moy/moy.toml", toml),
+    ] {
+        let home = Home::with(&[("two/.abc/b", "two"), ("xyz/.abc/a", "one")]);
+        home.write(&format!(".dotfiles/{file}"), text);
+        symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+        let ran = home.all("back\n");
+        assert_eq!(ran.code, 0, "{}", ran.out);
+        assert!(home.is_link(".abc/b"), "{}", ran.out);
+        assert!(!home.exists(".abc/a"), "{}", ran.out);
+        assert!(!home.exists(".abc.back"), "{}", ran.out);
+    }
+}
+
+/// The text of the link names a path that is gone, but the system follows the
+/// link on the way and finds a file.
+#[test]
+fn a_link_that_only_looks_dead_stays() {
+    let home = Home::with(&[("abc/.other", "x")]);
+    home.write("far/x", "one");
+    fs::create_dir(home.at("far/d")).unwrap();
+    symlink(home.at("far/d"), home.at(".dotfiles/abc/d")).unwrap();
+    symlink(home.at(".dotfiles/abc/d/../x"), home.at("x")).unwrap();
+    assert_eq!(home.read("x"), "one");
+    assert!(!home.moy("s").out.contains("orphaned"));
+    home.answer("d", "okay\n");
+    assert_eq!(home.read("x"), "one");
+}
+
+#[test]
+fn one_dead_folder_link_of_two_packages_is_detached_once() {
+    let home = Home::with(&[("xyz/.abc/a", "one"), ("two/.abc/b", "two")]);
+    symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+    let ran = home.moy("d --dry-run");
+    assert_eq!(ran.out.matches("~/.abc").count(), 1, "{}", ran.out);
+    assert_eq!(home.answer("d", "okay\n").code, 0);
+    assert!(!home.exists(".abc"));
+}
+
+/// Links made by hand that only look like the ones of moy.
+#[test]
+fn a_link_that_only_looks_like_ours() {
+    // A folder of the package is a link.
+    let home = Home::with(&[("abc/.other", "x")]);
+    home.write("far/a", "one");
+    symlink(home.at("far"), home.at(".dotfiles/abc/.abc")).unwrap();
+    fs::create_dir(home.at(".abc")).unwrap();
+    symlink(home.at(".dotfiles/abc/.abc/a"), home.at(".abc/a")).unwrap();
+    has(&home.moy("d abc ~/.abc/a"), "left alone");
+    assert!(home.is_link(".abc/a"));
+
+    // The link is inside the dotfiles folder.
+    let home = Home::with(&[("abc/.dotfiles/xyz/a", "one"), ("xyz/.other", "x")]);
+    let link = home.at(".dotfiles/xyz/a");
+    symlink(home.at(".dotfiles/abc/.dotfiles/xyz/a"), &link).unwrap();
+    home.moy("d abc ~/.dotfiles/xyz/a");
+    assert!(link.is_symlink());
+}
+
+#[test]
+fn a_deleted_package_with_files_in_the_home_folder() {
+    let home = Home::with(&[("zsh/.zshrc", "z"), ("abc/.abc", "a")]);
+    assert_eq!(home.all("").code, 0);
+    fs::remove_dir_all(home.at(".dotfiles/zsh")).unwrap();
+    has(&home.moy("s"), "zsh orphaned ~/.zshrc");
+    let ran = home.moy("d zsh");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(!home.exists(".zshrc"));
+    assert_eq!(home.moy("d zsh").code, 1);
+}
+
+#[test]
+fn only_the_folders_of_the_packages_are_searched() {
+    let home = Home::with(&[("abc/.config/abc/a", "one"), ("zsh/.zshrc", "z")]);
+    assert_eq!(home.all("").code, 0);
+    fs::remove_dir_all(home.at(".dotfiles/abc")).unwrap();
+    // A known limit: no package has ~/.config/abc any more.
+    assert!(!home.moy("s").out.contains("orphaned"));
+    assert!(home.is_link(".config/abc/a"));
+}
+
+#[test]
+fn detach_removes_dead_links_and_empty_folders() {
+    let home = two_attached();
+    fs::remove_file(home.at(".dotfiles/abc/.config/abc/a")).unwrap();
+    has(&home.moy("d --dry-run"), "abc detach ~/.config/abc/a");
+    let ran = home.answer("d", "okay\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(!home.exists(".config/abc"));
+
+    let home = two_attached();
+    fs::remove_file(home.at(".dotfiles/abc/.config/abc/a")).unwrap();
+    let ran = home.moy("d abc ~/.config/abc/a");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(!home.exists(".config/abc/a"));
+    assert!(home.is_link(".config/abc/b"));
+}
+
+#[test]
+fn a_dead_link_with_a_backup_can_be_undone() {
+    let home = Home::with(&[("abc/.abc", "new"), ("abc/.other", "x")]);
+    home.write(".abc", "old");
+    assert_eq!(home.all("back\n").code, 0);
+    fs::remove_file(home.at(".dotfiles/abc/.abc")).unwrap();
+    assert_eq!(home.answer("d abc", "undo\n").code, 0);
+    assert_eq!(home.read(".abc"), "old");
+}
+
+#[test]
+fn a_relative_dead_link_of_stow() {
+    let home = Home::with(&[("cli/.other", "x")]);
+    symlink(".dotfiles/cli/.colors", home.at(".colors")).unwrap();
+    has(&home.moy("s"), "cli orphaned ~/.colors");
+    assert_eq!(home.all("").code, 0);
+    assert!(!home.exists(".colors"));
+}
+
+#[test]
+fn dead_links_that_are_not_ours_stay() {
+    let home = Home::with(&[("abc/.config/abc/a", "one")]);
+    assert_eq!(home.all("").code, 0);
+    let root = home.at(".dotfiles");
+    // Somewhere else, and a link by hand to another path of the dotfiles.
+    symlink(home.at("nowhere"), home.at(".config/abc/far")).unwrap();
+    symlink(root.join("abc/other"), home.at(".config/abc/hand")).unwrap();
+    symlink(root.join("gone"), home.at(".gone")).unwrap();
+    let before = home.snapshot();
+    assert!(!home.moy("s").out.contains("orphaned"));
+    assert_eq!(home.all("").code, 0);
+    assert_eq!(before, home.snapshot());
+    assert_eq!(home.answer("d", "okay\n").code, 0);
+    assert!(home.is_link(".config/abc/far"));
+    assert!(home.is_link(".config/abc/hand"));
+    assert!(home.is_link(".gone"));
+}
+
+#[test]
+fn never_searches_behind_a_foreign_folder_link() {
+    let home = Home::with(&[("abc/.abc/a", "one"), ("abc/.other", "x")]);
+    let dead = home.at(".dotfiles/abc/.abc/b");
+    fs::create_dir(home.at("far")).unwrap();
+    symlink(dead, home.at("far/b")).unwrap();
+    symlink(home.at("far"), home.at(".abc")).unwrap();
+    assert!(!home.moy("s").out.contains("orphaned"));
+    home.all("");
+    assert!(home.is_link("far/b"));
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_is_not_gone() {
+    let home = two_attached();
+    let folder = home.at(".dotfiles/abc/.config/abc");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+    let ran = home.answer("a", "okay\n");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!ran.out.contains("orphaned"), "{}", ran.out);
+    assert!(home.is_link(".config/abc/a"));
+}
+
 // ------------------------------------------------------------------- status
 
 #[test]

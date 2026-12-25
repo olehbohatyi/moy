@@ -175,7 +175,7 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
             // A skipped package or an ignored file is only worth a line while
             // it is attached.
             let quiet = skip || link.ignored;
-            if !quiet || matches!(state, State::Attached { .. } | State::Folded(_)) {
+            if !quiet || is_linked(&state) {
                 rows.push((link, state));
             }
         }
@@ -199,7 +199,8 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
     }
     if repo::all_shared() {
         let rows = shown.iter().flat_map(|(_, rows, _)| rows);
-        let links: Vec<&Link> = rows.map(|(link, _)| *link).collect();
+        let links = rows.map(|(link, _)| *link);
+        let links: Vec<&Link> = links.filter(|l| disk::exists(&l.source)).collect();
         for (i, (folder, files, folders)) in
             run.repo.news(ui, &packages, &links).into_iter().enumerate()
         {
@@ -222,7 +223,12 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
     let repo = open(ui)?;
     let skipped = repo.skipped()?;
     let mut packages = repo.packages(ui)?;
-    packages.retain(|p| !skipped.contains(&p.name));
+    let mut dead = Vec::new();
+    for package in &mut packages {
+        let skip = skipped.contains(&package.name);
+        repo.unwanted(ui, package, skip, &mut dead);
+    }
+    packages.retain(|p| !skipped.contains(&p.name) || !p.links.is_empty());
     let mut run = Run::new(ui, repo, &packages);
 
     // First look, then ask, then work.
@@ -251,7 +257,7 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
         for (link, state) in rows {
             match state {
                 State::Attached { .. } => {}
-                _ if link.ignored => {}
+                _ if link.ignored && !matches!(state, State::Orphaned(_)) => {}
                 State::Blocked(_) => blocked.push((package, link)),
                 _ => {
                     if let State::Folded(folder) = state {
@@ -309,7 +315,8 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
 
 pub fn attach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
     let repo = open(ui)?;
-    let package = known(ui, &repo, name)?;
+    let mut package = known(ui, &repo, name)?;
+    repo.unwanted(ui, &mut package, false, &mut Vec::new());
     if repo.skipped()?.iter().any(|s| s == name) {
         let os = std::env::consts::OS;
         return Err(format!("{name} is skipped on {os} in moy.toml"));
@@ -387,7 +394,7 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     if !in_package {
         match &state {
             State::Detached => return Err(format!("{shown} does not exist")),
-            State::Foreign(to) => {
+            State::Foreign(to) | State::Orphaned(to) => {
                 return Err(format!(
                     "{shown} is a link to {}, moy takes only files and folders",
                     ui.show(to)
@@ -504,15 +511,17 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
         .map(|p| repo.placed(ui, p))
         .collect();
     let mut run = Run::new(ui, repo, &packages);
-    let mut open = Vec::new();
+    let mut open: Vec<(&Package, &Link)> = Vec::new();
     let mut shown = Vec::new();
     for package in &packages {
         for link in &package.links {
             let state = run.repo.state(ui, link);
             match state {
                 State::Detached => continue,
+                // One dead folder link may be in the way of two packages.
+                State::Orphaned(_) if open.iter().any(|(_, l)| l.target == link.target) => continue,
                 _ if is_left(link, &state) || is_identical(link, &state) => continue,
-                State::Attached { own: true } => open.push((package, link)),
+                State::Attached { own: true } | State::Orphaned(_) => open.push((package, link)),
                 // Only shown, and a dry run does not even do that.
                 _ if ui.dry => continue,
                 _ => {}
@@ -569,11 +578,14 @@ pub fn detach_file(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> 
     let missing = || format!("{shown} is not in the package {name}");
     let rel = ui.below_home(&path).ok_or_else(missing)?;
     let link = repo.link(ui, name, rel);
-    if rel.as_os_str().is_empty() || !disk::exists(&link.source) {
+    let state = repo.state(ui, &link);
+    let there = disk::exists(&link.source)
+        || matches!(&state, State::Orphaned(source) if *source == link.source);
+    if rel.as_os_str().is_empty() || !there {
         return Err(missing());
     }
     // deprecated: with MOY_LIST=1 a folder may have one link as a whole.
-    let whole = match repo.state(ui, &link) {
+    let whole = match state {
         State::Folded(folder) => Some(folder.target),
         _ if !repo::all_shared() => {
             Some(ui.home.join(repo::link_point(rel))).filter(|point| *point != link.target)
@@ -600,9 +612,17 @@ pub fn detach_file(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> 
 }
 
 /// In .moyignore and not attached: moy does nothing with it and does not show
-/// it. An old folder link is still worth a line.
+/// it.
 fn is_left(link: &Link, state: &State) -> bool {
-    link.ignored && !matches!(state, State::Attached { .. } | State::Folded(_))
+    link.ignored && !is_linked(state)
+}
+
+/// There is a link of ours, also an old folder link or a dead one.
+fn is_linked(state: &State) -> bool {
+    matches!(
+        state,
+        State::Attached { .. } | State::Folded(_) | State::Orphaned(_)
+    )
 }
 
 /// Not attached, but the same content is there. Nothing to decide: attach
@@ -622,8 +642,10 @@ fn is_name(name: &str) -> bool {
 }
 
 fn known(ui: &Ui, repo: &Repo, name: &str) -> Result<Package, String> {
-    if is_name(name) && repo.root.join(name).is_dir() {
-        return repo.package(ui, name);
+    if is_name(name)
+        && let Some(package) = repo.named(ui, name)?
+    {
+        return Ok(package);
     }
     Err(format!("no package {name} in {}", ui.show(&repo.root)))
 }
@@ -661,6 +683,7 @@ impl<'a> Run<'a> {
                 let folder = self.ui.show(&folder.target);
                 ("detached", format!("{path} (old folder link {folder})"))
             }
+            State::Orphaned(_) => ("orphaned", path),
             State::File | State::Folder => ("conflict", path),
             State::Foreign(to) => ("conflict", format!("{path} -> {}", self.ui.show(to))),
             State::Blocked(why) => ("conflict", format!("{path} ({why})")),
@@ -789,10 +812,13 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Attach a file, unless it is in .moyignore.
+    /// Attach a file, unless it is in .moyignore. A dead link is removed anyway.
     fn attach_listed(&mut self, package: &str, link: &Link) {
-        let attached = matches!(self.repo.state(self.ui, link), State::Attached { .. });
-        if !link.ignored || attached {
+        let linked = matches!(
+            self.repo.state(self.ui, link),
+            State::Attached { .. } | State::Orphaned(_)
+        );
+        if !link.ignored || linked {
             self.attach_link(package, link);
         }
     }
@@ -802,6 +828,9 @@ impl<'a> Run<'a> {
         let state = self.repo.state(ui, link);
         let what = format!("attach {}", ui.show(&link.target));
         match &state {
+            // Not wanted: its dead link may go, and nothing else happens. Another
+            // package may have opened the folder in the meantime.
+            _ if link.ignored && !matches!(state, State::Attached { .. } | State::Orphaned(_)) => {}
             State::Attached { .. } | State::Blocked(_) => self.row(package, link, &state),
             State::Folded(folder) => {
                 if ui.dry {
@@ -809,6 +838,27 @@ impl<'a> Run<'a> {
                 }
                 let what = format!("open the folder link {}", ui.show(&folder.target));
                 let done = self.attempt(&what, |_| self.unfold(package, folder));
+                self.finish(done, package, link);
+            }
+            // The file is gone, or not wanted: only remove the dead link.
+            State::Orphaned(_) if link.ignored || !disk::exists(&link.source) => {
+                if ui.dry {
+                    return self.plan("detach", package, link);
+                }
+                let what = format!("detach {}", ui.show(&link.target));
+                let done = self.attempt(&what, |_| disk::remove_link(&link.target));
+                self.finish(done, package, link);
+                self.remove_empty(link);
+            }
+            State::Orphaned(old) => {
+                if ui.dry {
+                    return self.plan("attach", package, link);
+                }
+                let done = self.attempt(&what, |undo| {
+                    disk::remove_link(&link.target)?;
+                    undo.unlinked = Some((old.clone(), link.target.clone()));
+                    disk::make_link(&link.source, &link.target)
+                });
                 self.finish(done, package, link);
             }
             State::Detached => {
@@ -954,18 +1004,22 @@ impl<'a> Run<'a> {
     fn detach_link(&mut self, package: &str, link: &Link) {
         let ours = matches!(
             self.repo.state(self.ui, link),
-            State::Attached { own: true }
+            State::Attached { own: true } | State::Orphaned(_)
         );
         self.detach_file(package, link);
-        // The folders around it may be empty now.
         if ours && repo::all_shared() && !self.ui.dry {
-            for rel in link.rel.ancestors().skip(1) {
-                if rel.as_os_str().is_empty()
-                    || repo::is_shared(rel)
-                    || fs::remove_dir(self.ui.home.join(rel)).is_err()
-                {
-                    break;
-                }
+            self.remove_empty(link);
+        }
+    }
+
+    /// The folders around a link that was removed may be empty now.
+    fn remove_empty(&self, link: &Link) {
+        for rel in link.rel.ancestors().skip(1) {
+            if rel.as_os_str().is_empty()
+                || repo::is_shared(rel)
+                || fs::remove_dir(self.ui.home.join(rel)).is_err()
+            {
+                break;
             }
         }
     }
@@ -975,7 +1029,7 @@ impl<'a> Run<'a> {
         let state = self.repo.state(ui, link);
         let path = ui.show(&link.target);
         let was_attached = match &state {
-            State::Attached { own: true } => {
+            State::Attached { own: true } | State::Orphaned(_) => {
                 if ui.dry {
                     self.plan("detach", package, link);
                 } else if !self.attempt(&format!("detach {path}"), |_| {

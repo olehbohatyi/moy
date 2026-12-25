@@ -2,7 +2,7 @@
 
 use crate::rule::is_rules;
 use crate::term::{reason, show};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -192,6 +192,30 @@ pub fn files_below(
             out.push(sub);
         }
     }
+}
+
+/// All folders below `root/sub`, as paths below `root`. What cannot be read is
+/// left out.
+pub fn folders_below(root: &Path, sub: &Path, out: &mut BTreeSet<PathBuf>) {
+    for name in names(&root.join(sub), &|kind| kind.is_dir()) {
+        if name != ".git" {
+            let sub = sub.join(name);
+            folders_below(root, &sub, out);
+            out.insert(sub);
+        }
+    }
+}
+
+/// Names in a folder that are of one kind. The system tells the kind together
+/// with the name, so no file is looked at. What cannot be read is left out.
+pub fn names(dir: &Path, kind: &dyn Fn(fs::FileType) -> bool) -> Vec<OsString> {
+    let all = fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut all: Vec<OsString> = all
+        .filter(|entry| entry.file_type().is_ok_and(kind))
+        .map(|entry| entry.file_name())
+        .collect();
+    all.sort();
+    all
 }
 
 /// deprecated: only for MOY_LIST=1, `news` has taken its place.
