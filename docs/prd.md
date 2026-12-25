@@ -260,7 +260,23 @@ The first letter is enough. Enter, end of input, or no terminal give the default
 
 `take` copies the old version to the backup first, then puts the new one into the package in one step, and then sets the link. A failure on the way brings the old version back.
 
-`diff` compares line by line, `-` is the package and `+` the system. Each part starts with its line number in the system. `moy` does this itself and runs no other program. For files that are not text it only shows both sizes.
+`diff` compares line by line. `moy` does this itself and runs no other program.
+
+```
+- dots   ~/.dotfiles/zsh/.zshrc
++ home   ~/.zshrc
+
+-  2     HISTSIZE=1000
++  2     HISTSIZE=50000
+         ...
++  9     alias v='nvim'
+```
+
+- Only changed lines, each with its number in its own file. `...` stands for lines that are the same.
+- At most 10 lines, then `25 more changed lines`. Long lines are cut around the change.
+- In a terminal the lines are red and green, and the changed part of a line stands out.
+
+For files that are not text it only shows both sizes.
 
 ### 8.8 Failures
 

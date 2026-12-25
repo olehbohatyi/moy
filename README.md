@@ -146,7 +146,7 @@ These stay where they are: what is in `.moyignore`, links and a nested `.git`. I
 |---|---|
 | `okay` | yes |
 | `skip` | leave it alone |
-| `diff` | show the difference, then ask again: `-` is the package, `+` your home folder |
+| `diff` | show the first 10 changed lines, then ask again: `dots` is the file in the package, `home` the one in your home folder |
 | `take` | the file in your home folder is the right one: put it into the package, and keep the old version of the package as `.back` |
 | `back` | the file in the package is the right one: rename the other one to `.back`, then attach |
 | `undo` | bring back a `.back`, or put things back after a failure |

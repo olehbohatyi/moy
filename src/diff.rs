@@ -1,7 +1,10 @@
 //! The difference between two texts, line by line.
 
-/// Lines around a change that are shown too.
-const AROUND: usize = 3;
+/// More changed lines than this are only counted.
+pub const SHOWN: usize = 10;
+
+/// A longer line is cut.
+const WIDE: usize = 80;
 
 /// More changed lines than this are not compared: it takes too much time and
 /// memory, and nobody reads it.
@@ -76,54 +79,165 @@ fn compare<'a>(a: &[&'a str], b: &[&'a str]) -> Option<Vec<(char, &'a str)>> {
     Some(all)
 }
 
-/// What to show: the changes with some lines around them. Each part starts with
-/// its line number in the new text.
-pub fn lines(old: &str, new: &str) -> Vec<String> {
+/// One changed line. `parts` is the text before the change in it, the change,
+/// and the text after it.
+#[derive(Debug, PartialEq)]
+pub struct Line {
+    /// `-` for the old text, `+` for the new one.
+    pub sign: char,
+    /// In the text it is from.
+    pub number: usize,
+    pub parts: [String; 3],
+    /// There are lines between this one and the last one that did not change.
+    pub gap: bool,
+}
+
+/// The first changed lines, and how many there are in all. In one place the old
+/// ones come first. None if there are too many to compare.
+pub fn lines(old: &str, new: &str) -> Option<(Vec<Line>, usize)> {
     let [a, b] = [old, new].map(|text| text.split_inclusive('\n').collect::<Vec<_>>());
-    let mut out = Vec::new();
-    let all = compare(&a, &b).unwrap_or_else(|| {
-        out.push("too many changes to compare, this is all of both".into());
-        let old = a.iter().map(|line| ('-', *line));
-        old.chain(b.iter().map(|line| ('+', *line))).collect()
-    });
-    let mut near = vec![false; all.len()];
-    for (at, _) in all.iter().enumerate().filter(|(_, (sign, _))| *sign != ' ') {
-        let end = (at + AROUND + 1).min(all.len());
-        near[at.saturating_sub(AROUND)..end].fill(true);
-    }
-    let mut number = 1;
-    for (at, (sign, line)) in all.iter().enumerate() {
-        if near[at] {
-            if at == 0 || !near[at - 1] {
-                out.push(format!("line {number}"));
-            }
-            let text = line.strip_suffix('\n');
-            out.push(format!("{sign}{}", text.unwrap_or(line)));
-            if text.is_none() {
-                out.push("\\ no line break at the end".into());
+    let all = compare(&a, &b)?;
+    let count = all.iter().filter(|(sign, _)| *sign != ' ').count();
+    let mut out: Vec<Line> = Vec::new();
+    let (mut x, mut y) = (0, 0);
+    for place in all.chunk_by(|(one, _), (two, _)| (*one == ' ') == (*two == ' ')) {
+        if place[0].0 == ' ' {
+            (x, y) = (x + place.len(), y + place.len());
+            continue;
+        }
+        let gone = place.iter().filter(|(sign, _)| *sign == '-').count();
+        let (olds, news) = (&a[x..x + gone], &b[y..y + place.len() - gone]);
+        let mut gap = !out.is_empty();
+        for (sign, from, ours, others) in [('-', x, olds, news), ('+', y, news, olds)] {
+            for (i, line) in ours.iter().enumerate().take(SHOWN - out.len()) {
+                out.push(Line {
+                    sign,
+                    number: from + i + 1,
+                    parts: parts(line, others.get(i).copied()),
+                    gap,
+                });
+                gap = false;
             }
         }
-        number += usize::from(*sign != '-');
+        if out.len() == SHOWN {
+            break;
+        }
+        (x, y) = (x + olds.len(), y + news.len());
     }
-    out
+    Some((out, count))
+}
+
+/// Split a line around what is not in the other one.
+fn parts(line: &str, other: Option<&str>) -> [String; 3] {
+    let text =
+        |line: &str| -> Vec<char> { line.strip_suffix('\n').unwrap_or(line).chars().collect() };
+    let (ours, other) = (text(line), text(other.unwrap_or_default()));
+    let same = ours.iter().zip(&other).take_while(|(x, y)| x == y);
+    let mut start = same.count();
+    let rest = ours[start..].iter().rev().zip(other[start..].iter().rev());
+    let tail = rest.take_while(|(x, y)| x == y).count();
+    let mut end = ours.len() - tail;
+    // Hardly anything in common: then the line is new as a whole.
+    if (start + ours.len() - end) * 3 < ours.len().max(other.len()) {
+        (start, end) = (ours.len(), ours.len());
+    } else {
+        // `1000` and `50000` differ as a whole, not only in `1` and `50`.
+        let is_word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+        let changes = [&ours[start..end], &other[start..other.len() - tail]];
+        let first = changes.iter().any(|change| is_word(change.first()));
+        let last = changes.iter().any(|change| is_word(change.last()));
+        while first && start > 0 && is_word(ours.get(start - 1)) {
+            start -= 1;
+        }
+        while last && is_word(ours.get(end)) {
+            end += 1;
+        }
+    }
+    // Of a long line only what is around the change.
+    let first = match ours.len() > WIDE && start < ours.len() {
+        true => start.saturating_sub(WIDE / 4).min(ours.len() - WIDE),
+        false => 0,
+    };
+    let last = ours.len().min(first + WIDE);
+    let (start, end) = (start.min(last), end.min(last));
+    let part = |from: usize, to: usize| ours[from..to].iter().collect::<String>();
+    let mut parts = [part(first, start), part(start, end), part(end, last)];
+    if first > 0 {
+        parts[0].insert_str(0, "...");
+    }
+    if last < ours.len() {
+        parts[2].push_str("...");
+    }
+    if !line.ends_with('\n') {
+        parts[2].push_str("   (no line break at the end)");
+    }
+    parts
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Like it is on the screen, with the change in brackets.
+    fn shown(old: &str, new: &str) -> Vec<String> {
+        let (lines, _) = lines(old, new).unwrap();
+        let line = |l: &Line| {
+            let ([a, b, c], gap) = (&l.parts, if l.gap { "... " } else { "" });
+            format!("{gap}{}{} {a}[{b}]{c}", l.sign, l.number)
+        };
+        lines.iter().map(line).collect()
+    }
+
     #[test]
-    fn shows_changes_with_the_lines_around() {
-        let old = "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n";
-        let new = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n11\n12\n";
+    fn shows_only_the_changed_lines() {
+        let old = "h\nsize=10\ns\nls\ng\n\nend=vim\nx\none\ntwo\nz\n";
+        let new = "h\nsize=500\ns\nls\ng\nv\n\nend=nvim\nx\nz\n";
         let expected = [
-            "line 1", "+0", " 1", " 2", " 3", "line 8", " 7", " 8", " 9", "-10", " 11", " 12",
+            "-2 size=[10]",
+            "+2 size=[500]",
+            "... +6 v[]",
+            "... -7 end=[vim]",
+            "+8 end=[nvim]",
+            "... -9 one[]",
+            "-10 two[]",
         ];
-        assert_eq!(lines(old, new), expected);
-        assert_eq!(lines(old, old), [""; 0]);
-        assert_eq!(lines("", "a\n"), ["line 1", "+a"]);
-        let expected = ["line 1", "-a", "+a", "\\ no line break at the end"];
-        assert_eq!(lines("a\n", "a"), expected);
+        assert_eq!(shown(old, new), expected);
+        assert_eq!(shown(old, old), [""; 0]);
+        assert_eq!(shown("a b\n", "a b c\n"), ["-1 a b[]", "+1 a b[ c]"]);
+        assert_eq!(
+            shown("a\n", "a"),
+            ["-1 a[]", "+1 a[]   (no line break at the end)"]
+        );
+        assert_eq!(
+            shown("a b\nc d\n", "x\n"),
+            ["-1 a b[]", "-2 c d[]", "+1 x[]"]
+        );
+        assert_eq!(
+            shown("тест=да\n", "тест=нет\n"),
+            ["-1 тест=[да]", "+1 тест=[нет]"]
+        );
+    }
+
+    #[test]
+    fn shows_ten_lines_and_counts_the_rest() {
+        let text = |word: &str| -> String { (0..8).map(|n| format!("{word}{n}\n")).collect() };
+        let (some, all) = lines(&text("a"), &text("b")).unwrap();
+        assert_eq!((some.len(), all), (10, 16));
+        assert_eq!((some[7].sign, some[8].sign, some[9].number), ('-', '+', 2));
+    }
+
+    #[test]
+    fn a_long_line_is_cut_around_the_change() {
+        let line = |mid: &str| format!("{}{mid}{}\n", ".".repeat(500), "-".repeat(500));
+        let (some, _) = lines(&line("old"), &line("new")).unwrap();
+        let expected = [
+            format!("...{}", ".".repeat(20)),
+            "new".into(),
+            format!("{}...", "-".repeat(57)),
+        ];
+        assert_eq!(some[1].parts, expected);
+        let (some, _) = lines("", &line("x")).unwrap();
+        assert_eq!(some[0].parts.concat(), ".".repeat(80) + "...");
     }
 
     /// Without `+` it is the old text, without `-` the new one, and no shorter
@@ -168,21 +282,11 @@ mod tests {
         let new = old
             .replacen("0\n", "first\n", 1)
             .replace("49999\n", "last\n");
-        let expected = [
-            "line 1",
-            "-0",
-            "+first",
-            " 1",
-            " 2",
-            " 3",
-            "line 49997",
-            " 49996",
-            " 49997",
-            " 49998",
-            "-49999",
-            "+last",
-        ];
-        assert_eq!(lines(&old, &new), expected);
+        let (lines, all) = lines(&old, &new).unwrap();
+        assert_eq!(all, 4);
+        let places: Vec<_> = lines.iter().map(|l| (l.sign, l.number, l.gap)).collect();
+        let last = [('-', 50_000, true), ('+', 50_000, false)];
+        assert_eq!(places, [[('-', 1, false), ('+', 1, false)], last].concat());
     }
 
     #[test]
@@ -191,7 +295,7 @@ mod tests {
             |word: &str| -> String { (0..100_000).map(|n| format!("{word}{n}\n")).collect() };
         let (old, new) = (text("a"), text("b"));
         let start = std::time::Instant::now();
-        assert_eq!(lines(&old, &new).len(), 200_002);
+        assert_eq!(lines(&old, &new), None);
         assert!(start.elapsed().as_secs() < 5);
     }
 }

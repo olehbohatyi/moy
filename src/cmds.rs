@@ -1016,10 +1016,10 @@ impl<'a> Run<'a> {
     /// `-` is the file in the package, `+` the one in the system.
     fn show_diff(&self, link: &Link) {
         let ui = self.ui;
-        let names = [("-", &link.source), ("+", &link.target)];
-        let texts = names.map(|(_, path)| fs::read(path));
+        let names = [('-', "dots", &link.source), ('+', "home", &link.target)];
+        let texts = names.map(|(.., path)| fs::read(path));
         let [Ok(ours), Ok(new)] = &texts else {
-            for ((_, path), text) in names.iter().zip(&texts) {
+            for ((.., path), text) in names.iter().zip(&texts) {
                 if let Err(e) = text {
                     ui.say(&format!("cannot read {}: {}", ui.show(path), reason(e)));
                 }
@@ -1031,19 +1031,39 @@ impl<'a> Run<'a> {
         }
         let texts = [ours, new].map(|text| std::str::from_utf8(text).ok());
         let [Some(old), Some(now)] = texts.map(|text| text.filter(|t| !t.contains('\0'))) else {
-            ui.say("not text");
-            for ((sign, path), text) in names.iter().zip([ours, new]) {
+            for ((sign, name, path), text) in names.iter().zip([ours, new]) {
                 let size = count(text.len(), "byte");
-                ui.change(&format!("{sign} {}   {size}", ui.show(path)));
+                let line = format!("{}   {size}", ui.show(path));
+                ui.change(*sign, &format!("{name}   "), [&line, "", ""]);
             }
-            return;
+            return ui.say("\nnot text\n");
         };
-        for (sign, path) in names {
-            ui.change(&format!("{sign} {}", ui.show(path)));
+        for (sign, name, path) in names {
+            ui.change(sign, &format!("{name}   "), [&ui.show(path), "", ""]);
         }
-        for line in diff::lines(old, now) {
-            ui.change(&line);
+        ui.say("");
+        let Some((lines, all)) = diff::lines(old, now) else {
+            return ui.say("too many changes to show\n");
+        };
+        let last = lines.iter().map(|line| line.number).max();
+        let width = last.unwrap_or(0).to_string().len().max(2);
+        let space = " ".repeat(width + 7);
+        for line in &lines {
+            if line.gap {
+                ui.say(&format!("{space}..."));
+            }
+            let [a, b, c] = &line.parts;
+            ui.change(
+                line.sign,
+                &format!("{:width$}     ", line.number),
+                [a, b, c],
+            );
         }
+        if all > lines.len() {
+            let more = count(all - lines.len(), "more changed line");
+            ui.say(&format!("\n{space}{more}"));
+        }
+        ui.say("");
     }
 
     /// same, diff, here, stay

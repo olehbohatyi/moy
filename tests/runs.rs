@@ -426,15 +426,15 @@ fn diff_shows_the_difference_and_asks_again() {
     let ran = home.answer("a zsh", "d\nd\n\n");
     assert_eq!(ran.code, 2);
     let expected = [
-        "- ~/.dotfiles/zsh/.zshrc",
-        "+ ~/.zshrc",
-        "line 1",
-        " a",
-        "-\tb",
-        "-c",
-        "+\tx\\u{1b}[31m",
-        "+c",
-        "\\ no line break at the end",
+        "- dots   ~/.dotfiles/zsh/.zshrc",
+        "+ home   ~/.zshrc",
+        "",
+        "-  2     \tb",
+        "-  3     c",
+        "+  2     \tx\\u{1b}[31m",
+        "+  3     c   (no line break at the end)",
+        "",
+        "[d] diff",
     ];
     assert_eq!(
         ran.out.matches(&expected.join("\n")).count(),
@@ -448,6 +448,23 @@ fn diff_shows_the_difference_and_asks_again() {
     // Then one of the others.
     assert_eq!(home.answer("a zsh", "d\nt\n").code, 0);
     assert!(home.is_link(".zshrc"));
+}
+
+#[test]
+fn diff_shows_ten_lines() {
+    let text = |word: &str| -> String { (0..9).map(|n| format!("{word}{n}\n")).collect() };
+    let home = Home::with(&[("zsh/.zshrc", &(text("a") + "same\n"))]);
+    home.write(".zshrc", &(text("b") + "same\nmore\n"));
+    let ran = home.answer("a zsh", "d\n");
+    has(
+        &ran,
+        "-  9     a8\n+  1     b0\n\n         9 more changed lines\n\n[d] diff",
+    );
+    assert!(
+        !ran.out.contains("b1") && !ran.out.contains("same"),
+        "{}",
+        ran.out
+    );
 }
 
 #[test]
@@ -469,7 +486,7 @@ fn diff_of_what_is_no_text() {
     fs::set_permissions(home.at(".zshrc"), fs::Permissions::from_mode(0o755)).unwrap();
     has(
         &home.answer("a app", "d\n"),
-        "not text - ~/.dotfiles/app/.data 3 bytes + ~/.data 5 bytes",
+        "- dots ~/.dotfiles/app/.data 3 bytes + home ~/.data 5 bytes not text",
     );
     has(
         &home.answer("a zsh", "d\n"),
