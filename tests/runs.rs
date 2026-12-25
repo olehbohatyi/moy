@@ -866,6 +866,13 @@ fn a_shared_folder_is_known_in_any_case() {
     let ran = home.moy("a abc ~/.CONFIG");
     assert_eq!(ran.code, 1);
     has(&ran, "~/.config is shared by many programs");
+
+    // Only the package has it, like on a new computer.
+    home.write(".dotfiles/ssh/.ssh/config", "x");
+    let ran = home.moy("a ssh ~/.SSH");
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    has(&ran, "~/.ssh is shared by many programs");
+    assert!(!home.exists(".ssh"));
 }
 
 #[test]

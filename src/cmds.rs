@@ -344,10 +344,13 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
         .filter(|r| !r.as_os_str().is_empty())
         .ok_or_else(|| format!("{} is not inside your home folder", ui.show(&path)))?;
     let shown = ui.show(&ui.home.join(&rel));
-    if repo::is_shared(&rel) {
-        return Err(format!(
+    let shared = |shown: &str| {
+        Err(format!(
             "{shown} is shared by many programs, choose something inside it"
-        ));
+        ))
+    };
+    if repo::is_shared(&rel) {
+        return shared(&shown);
     }
     // deprecated: only with MOY_LIST=1 a folder is attached as a whole.
     let point = repo::link_point(&rel);
@@ -364,6 +367,9 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     // case or not at all.
     let rel = disk::real_names(&repo.root.join(name), &rel);
     let shown = ui.show(&ui.home.join(&rel));
+    if repo::is_shared(&rel) {
+        return shared(&shown);
+    }
     let mut package = Package::empty(name);
     if repo.root.join(name).is_dir() {
         package = repo.package(ui, name)?;
