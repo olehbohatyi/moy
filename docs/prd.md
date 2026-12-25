@@ -372,7 +372,7 @@ One milestone per heading, one issue per row, in this order.
 | 17 | Show and remove dead links | A link to a file that is gone from the dotfiles folder is shown, and can be removed | pull request |
 | 18 | Take the name of a file from the disk | `moy a zsh ~/.ZSHRC` does not rename `~/.zshrc` | pull request |
 | 19 | Escape control characters in the output | The name of a file cannot change the output | pull request |
-| 20 | Protect releases and secrets on GitHub | Secret scanning is on, tags and releases cannot be changed | settings on GitHub |
+| 20 | Protect secrets on GitHub | Secret scanning and push protection are on. Tags and releases stay open, so that a failed release can be repaired | settings on GitHub |
 
 ### M7 See and take changes (v0.2.0)
 
@@ -390,3 +390,4 @@ One milestone per heading, one issue per row, in this order.
 | Switch to another folder with `moy c [path]` | Today: `moy d`, then `moy c [path]` |
 | Binaries for Linux and Apple Silicon | Turn the CI and release jobs into a matrix |
 | Publish on crates.io | GitHub Releases is enough for now |
+| Support for files with secrets | Today: keep them out of the dotfiles folder. The README gives a tip for GitHub |
