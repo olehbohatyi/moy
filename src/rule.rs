@@ -66,8 +66,10 @@ impl Rules {
     fn decide(&self, path: &[u8], is_dir: bool) -> bool {
         let above = slashes(path).rev().map(|at| (&path[..at], &path[at + 1..]));
         let rule = above.chain([(&b""[..], path)]).find_map(|(dir, sub)| {
-            let here = |f: &&File| f.dir == dir || (f.any_case && f.dir.eq_ignore_ascii_case(dir));
-            let file = self.0.iter().find(here)?;
+            let alike = |f: &&File| f.any_case && f.dir.eq_ignore_ascii_case(dir);
+            let mut files = self.0.iter();
+            let same = files.clone().find(|f| f.dir == dir);
+            let file = same.or_else(|| files.find(alike))?;
             file.rules.iter().rev().find(|r| r.fits(sub, is_dir))
         });
         rule.is_some_and(|r| !r.negated)
@@ -108,7 +110,9 @@ impl Rule {
         if line.is_empty() || line[0] == b'#' {
             return None;
         }
-        let line = trimmed(line.strip_suffix(b"\r").unwrap_or(line));
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        // For git a line ends there.
+        let line = trimmed(line.split(|b| *b == 0).next()?);
         let (negated, line) = match line.strip_prefix(b"!") {
             Some(rest) => (true, rest),
             None => (false, line),
@@ -372,7 +376,7 @@ mod tests {
     /// versions of git, like the one of Apple, get this wrong if nothing
     /// special is before it.
     fn is_misread(rule: &str) -> bool {
-        let rule = rule.trim_start_matches('!');
+        let rule = rule.strip_prefix('!').unwrap_or(rule);
         let special = rule.find(['*', '?', '[', '\\']).unwrap_or(0);
         special > 0 && rule[special..].starts_with("**") && !rule[..special].ends_with('/')
     }
@@ -428,8 +432,11 @@ mod tests {
                 // Often into a folder with rules of its own.
                 let inside = ["", "", "a", "a/b"][dice.below(4)];
                 names.splice(0..0, inside.split_terminator('/').map(String::from));
-                if !any_case && names.iter().any(|n| n == "A" || n == "B") {
-                    // On the disk of a Mac this is the folder `a` or `b`.
+                if any_case != cfg!(target_os = "macos")
+                    && names.iter().any(|n| n == "A" || n == "B")
+                {
+                    // The disk may take this for the folder `a` or `b`, or not,
+                    // whatever git is told.
                     continue;
                 }
                 let mut path = PathBuf::from(names.join("/"));
@@ -525,6 +532,22 @@ mod tests {
             assert!(rules.ignored(Path::new(yes)), "{rule} {yes}");
             assert!(!rules.ignored(Path::new(no)), "{rule} {no}");
         }
+    }
+
+    #[test]
+    fn a_line_ends_at_a_zero_byte() {
+        let mut rules = Rules::default();
+        rules.add(Path::new(""), b"key\0junk", true);
+        assert!(rules.ignored(Path::new("key")));
+    }
+
+    #[test]
+    fn two_folders_that_differ_in_case_have_their_own_rules() {
+        let mut rules = Rules::default();
+        rules.add(Path::new("A"), b"x", true);
+        rules.add(Path::new("a"), b"secret", true);
+        assert!(rules.ignored(Path::new("a/secret")) && rules.ignored(Path::new("A/x")));
+        assert!(!rules.ignored(Path::new("a/x")));
     }
 
     #[test]
