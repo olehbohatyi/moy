@@ -2037,3 +2037,219 @@ fn wrong_use() {
     has(&home.moy("s"), "no packages yet");
     has(&home.moy("a"), "no packages yet");
 }
+
+// ----------------------------------------------------------- random actions
+
+/// Random numbers, always the same ones for one seed.
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 16) as usize % n
+    }
+
+    fn one<'a>(&mut self, from: &[&'a str]) -> &'a str {
+        from[self.below(from.len())]
+    }
+}
+
+const NAMES: &[&str] = &["one", "two"];
+const FILES: &[&str] = &[
+    ".rc",
+    ".ssh/config",
+    ".config/app/a",
+    ".config/app/b",
+    ".config/app/sub/c",
+];
+const PLACES: &[&str] = &[
+    ".rc",
+    ".ssh/config",
+    ".config/app",
+    ".config/app/a",
+    ".config/app/b",
+    ".config/app/sub",
+    ".config/app/sub/c",
+];
+
+/// What a person or another program does. Whatever is not possible right now
+/// just does not happen.
+fn live(home: &Home, dice: &mut Dice, step: usize) -> String {
+    let file = dice.one(FILES);
+    let ours = format!(".dotfiles/{}/{file}", dice.one(NAMES));
+    let text = format!("text {step}");
+    let write = |path: &str, text: &str| {
+        let path = home.at(path);
+        let _ = fs::create_dir_all(path.parent().unwrap());
+        let _ = fs::write(path, text);
+    };
+    let link = |to: PathBuf, path: &str| {
+        let path = home.at(path);
+        let _ = fs::create_dir_all(path.parent().unwrap());
+        let _ = symlink(to, path);
+    };
+    match dice.below(9) {
+        0 | 1 => {
+            write(file, &text);
+            format!("write {file}")
+        }
+        2 => {
+            write(&ours, &text);
+            format!("write {ours}")
+        }
+        3 => {
+            write(file, &text);
+            write(&ours, &text);
+            format!("write {file} and {ours}")
+        }
+        4 => {
+            // Many programs save like this, and a link is gone then.
+            let _ = fs::remove_file(home.at(file));
+            write(file, &text);
+            format!("replace {file}")
+        }
+        5 => {
+            // Of a file that is attached, if it is one: the link is dead then.
+            let ours = fs::read_link(home.at(file)).unwrap_or(home.at(&ours));
+            let _ = fs::remove_file(&ours);
+            format!("remove {}", ours.display())
+        }
+        6 => {
+            write("other", &text);
+            link(home.at("other"), file);
+            format!("link {file} to another file")
+        }
+        7 => {
+            let folder = ".config/app";
+            let ours = format!(".dotfiles/{}/{folder}", dice.one(NAMES));
+            // Like moy 0.1.0 and GNU Stow.
+            if home.at(&ours).is_dir() && !home.is_link(folder) {
+                let _ = fs::remove_dir_all(home.at(folder));
+                link(home.at(&ours), folder);
+            }
+            format!("link {folder} as a whole to {ours}")
+        }
+        _ => {
+            let rules = format!(".dotfiles/{}/.moyignore", dice.one(NAMES));
+            write(
+                &rules,
+                &format!("{}\n# {text}", dice.one(&["", "b", "sub/"])),
+            );
+            format!("write {rules}")
+        }
+    }
+}
+
+/// Is it in .moyignore, and only there because the folder is linked as a whole?
+/// When moy opens that link, this file gets no link of its own.
+fn is_left_out(home: &Home, file: &str) -> bool {
+    let Ok(package) = fs::read_link(home.at(".config/app")) else {
+        return false;
+    };
+    let rules = package.join("../../.moyignore");
+    let rules = fs::read_to_string(rules).unwrap_or_default();
+    let rule = rules.lines().next().unwrap_or_default();
+    file.starts_with(".config/app/") && !rule.is_empty() && file.contains(&format!("/{rule}"))
+}
+
+/// The content of every file, wherever it is. Links are not followed.
+fn texts(dir: &Path, all: &mut std::collections::BTreeSet<String>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let meta = fs::symlink_metadata(&path).unwrap();
+        if meta.is_dir() {
+            texts(&path, all);
+        } else if meta.is_file() {
+            all.insert(fs::read_to_string(&path).unwrap());
+        }
+    }
+}
+
+/// `MOY_RUNS=1000 MOY_START=7` tries more, and others.
+#[test]
+fn random_actions_lose_no_file() {
+    let number = |name, default| std::env::var(name).map_or(default, |n| n.parse().unwrap());
+    let start: u64 = number("MOY_START", 1);
+    for seed in start..start + number("MOY_RUNS", 20) {
+        random_actions(seed);
+    }
+}
+
+fn random_actions(seed: u64) {
+    let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let home = Home::with(&[("one/.rc", "one"), ("two/.config/app/a", "two")]);
+    let mut log = Vec::new();
+    for step in 0..40 {
+        if dice.below(2) == 0 {
+            log.push(live(&home, &mut dice, step));
+            continue;
+        }
+        let name = dice.one(NAMES);
+        let place = home.at(dice.one(PLACES));
+        let place = place.display();
+        let mut args = match dice.below(9) {
+            0 | 1 => "a".into(),
+            2 => format!("a {name}"),
+            3..=5 => format!("a {name} {place}"),
+            6 => "d".into(),
+            7 => format!("d {name}"),
+            _ => format!("d {name} {place}"),
+        };
+        let mut looks = false;
+        match dice.below(10) {
+            // The first run asks to configure moy, and then does it.
+            0 => (args, looks) = ("s".into(), home.is_link(".config/moy/moy.toml")),
+            1 => (args, looks) = (args + " --dry-run", true),
+            _ => {}
+        }
+        let words = [
+            "okay", "okay", "okay", "back", "back", "undo", "redo", "skip",
+        ];
+        let answers: Vec<&str> = (0..8).map(|_| dice.one(&words)).collect();
+        // Sometimes a folder is closed, so that a step on the way fails.
+        let closed = ["", ".config/app", ".ssh", ".dotfiles/one", ".dotfiles/two"];
+        let closed = home.at(dice.one(&closed));
+        let close = dice.below(4) == 0 && closed.is_dir() && !closed.is_symlink();
+        let rights = fs::metadata(&closed).map(|meta| meta.permissions());
+
+        let (mut before, mut after) = Default::default();
+        texts(&home.0, &mut before);
+        let all = looks.then(|| home.snapshot());
+        let found = |file: &&&str| fs::read(home.at(file)).is_ok();
+        let there = FILES.iter().filter(found);
+        let there: Vec<_> = there.filter(|file| !is_left_out(&home, file)).collect();
+        if close {
+            fs::set_permissions(&closed, fs::Permissions::from_mode(0o500)).unwrap();
+        }
+        let ran = home.answer(&args, &(answers.join("\n") + "\n"));
+        if close {
+            fs::set_permissions(&closed, rights.unwrap()).unwrap();
+        }
+        texts(&home.0, &mut after);
+
+        let shut = if close {
+            format!(" ({} is closed)", closed.display())
+        } else {
+            String::new()
+        };
+        log.push(format!(
+            "moy {args}{shut}: {}\n{}",
+            answers.join(" "),
+            ran.out
+        ));
+        let lost: Vec<_> = before.difference(&after).collect();
+        let story = || format!("MOY_START={seed} MOY_RUNS=1\n{}", log.join("\n"));
+        assert!(lost.is_empty(), "lost {lost:?}, {}", story());
+        assert!((0..3).contains(&ran.code), "code {}, {}", ran.code, story());
+        if args.starts_with('a') {
+            // A program still finds its config, now or as before.
+            let gone: Vec<_> = there.into_iter().filter(|f| !found(f)).collect();
+            assert!(gone.is_empty(), "gone {gone:?}, {}", story());
+        }
+        if let Some(all) = all {
+            assert_eq!(all, home.snapshot(), "only a look, {}", story());
+        }
+    }
+}
