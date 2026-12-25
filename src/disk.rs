@@ -7,7 +7,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, DirEntryExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, DirEntryExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 pub fn exists(path: &Path) -> bool {
@@ -63,7 +63,7 @@ fn real_name(dir: &Path, name: &OsStr) -> Option<OsString> {
 // ---------------------------------------------------------------- comparing
 
 /// Same size, same bytes, same executable bits. Dates do not matter.
-pub fn same_file(a: &Path, b: &Path) -> Result<bool, String> {
+pub fn same(a: &Path, b: &Path) -> Result<bool, String> {
     let (ma, mb) = (
         fs::symlink_metadata(a).map_err(|e| at(a, e))?,
         fs::symlink_metadata(b).map_err(|e| at(b, e))?,
@@ -88,28 +88,6 @@ pub fn same_file(a: &Path, b: &Path) -> Result<bool, String> {
     }
 }
 
-/// Files or whole folders: the same names, and every file the same.
-/// A link anywhere means "not the same".
-pub fn same(a: &Path, b: &Path) -> Result<bool, String> {
-    let (ma, mb) = (
-        fs::symlink_metadata(a).map_err(|e| at(a, e))?,
-        fs::symlink_metadata(b).map_err(|e| at(b, e))?,
-    );
-    if !(ma.is_dir() && mb.is_dir()) {
-        return same_file(a, b);
-    }
-    let (ea, eb) = (entries(a)?, entries(b)?);
-    if ea.len() != eb.len() {
-        return Ok(false);
-    }
-    for ((na, pa), (nb, pb)) in ea.iter().zip(&eb) {
-        if na != nb || !same(pa, pb)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 /// Are both names the very same thing on disk?
 pub fn same_inode(a: &Path, b: &Path) -> bool {
     match (fs::metadata(a), fs::metadata(b)) {
@@ -118,11 +96,9 @@ pub fn same_inode(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// How a folder in the system differs from the one in the package.
+/// What a folder in the system has that the package has not.
 #[derive(Default)]
-pub struct Diff {
-    pub same: usize,
-    pub differs: Vec<PathBuf>,
+pub struct News {
     /// Only in the system, and may be taken into the package.
     pub extra: Vec<PathBuf>,
     /// Only in the system, and never taken: links, a nested .git.
@@ -138,8 +114,8 @@ pub fn news(
     system: &Path,
     package: &Path,
     ignored: &dyn Fn(&Path) -> bool,
-) -> Result<Diff, String> {
-    let mut out = Diff::default();
+) -> Result<News, String> {
+    let mut out = News::default();
     let mut inside = Vec::new();
     for (name, path) in entries(system)? {
         let sub = PathBuf::from(&name);
@@ -240,46 +216,6 @@ pub fn names(dir: &Path, kind: &dyn Fn(fs::FileType) -> bool) -> Vec<OsString> {
         .collect();
     all.sort();
     all
-}
-
-/// deprecated: only for MOY_LIST=1, `news` has taken its place.
-///
-/// Paths in the result are below the folder.
-pub fn diff(system: &Path, package: &Path) -> Result<Diff, String> {
-    fn walk(system: &Path, package: &Path, sub: &Path, out: &mut Diff) -> Result<(), String> {
-        for (name, path) in entries(&system.join(sub))? {
-            let sub = sub.join(&name);
-            let ours = package.join(&sub);
-            let meta = fs::symlink_metadata(&path).map_err(|e| at(&path, e))?;
-            if name == ".DS_Store" {
-                continue;
-            } else if name == ".git" {
-                out.stays.push((sub, "git data"));
-            } else if meta.is_symlink() {
-                out.stays.push((sub, "link"));
-            } else if meta.is_dir() {
-                if exists(&ours) && !ours.is_dir() {
-                    out.differs.push(sub);
-                } else {
-                    walk(system, package, &sub, out)?;
-                }
-            } else if !meta.is_file() {
-                out.stays.push((sub, "not a file"));
-            } else if exists(&ours) {
-                if same_file(&path, &ours)? {
-                    out.same += 1;
-                } else {
-                    out.differs.push(sub);
-                }
-            } else {
-                out.extra.push(sub);
-            }
-        }
-        Ok(())
-    }
-    let mut out = Diff::default();
-    walk(system, package, Path::new(""), &mut out)?;
-    Ok(out)
 }
 
 /// The first thing below `path` (or `path` itself) for which `bad` is true.
@@ -502,14 +438,6 @@ pub fn place(
 /// Wait until the disk really has this file or folder. Before that it may be
 /// only in memory, and a power cut would lose it.
 fn sync(path: &Path) -> Result<(), String> {
-    let meta = fs::symlink_metadata(path).map_err(|e| at(path, e))?;
-    if meta.is_dir() {
-        for (_, path) in entries(path)? {
-            sync(&path)?;
-        }
-    } else if !meta.is_file() {
-        return Ok(());
-    }
     let file = File::open(path).map_err(|e| at(path, e))?;
     sync_open(&file).map_err(|e| at(path, e))
 }
@@ -542,8 +470,7 @@ fn sync_copy(copy: &Path, root: &Path) -> Result<(), String> {
     sync(copy)?;
     let above = copy.ancestors().skip(1);
     for dir in above.take_while(|dir| dir.starts_with(root)) {
-        let file = File::open(dir).map_err(|e| at(dir, e))?;
-        sync_open(&file).map_err(|e| at(dir, e))?;
+        sync(dir)?;
     }
     Ok(())
 }
@@ -570,24 +497,16 @@ pub fn replace_same(
     Ok(Some(aside))
 }
 
-/// Copy a file or folder to a free name. Rights are kept.
+/// Copy a file to a free name. Rights are kept.
 pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
     if exists(to) {
         return Err(format!("{} already exists", show(to)));
     }
     let meta = fs::symlink_metadata(from).map_err(|e| at(from, e))?;
-    if meta.is_dir() {
-        fs::create_dir(to).map_err(|e| at(to, e))?;
-        for (name, path) in entries(from)? {
-            copy(&path, &to.join(name))?;
-        }
-        let rights = fs::Permissions::from_mode(meta.mode() & 0o7777);
-        fs::set_permissions(to, rights).map_err(|e| at(to, e))
-    } else if meta.is_file() {
-        fs::copy(from, to).map(|_| ()).map_err(|e| at(from, e))
-    } else {
-        Err(format!("{} is not a file or folder", show(from)))
+    if !meta.is_file() {
+        return Err(format!("{} is not a file", show(from)));
     }
+    fs::copy(from, to).map(|_| ()).map_err(|e| at(from, e))
 }
 
 /// A copy of `from` next to `to`, ready to take its place in one step.
@@ -646,6 +565,7 @@ pub fn copy_in(from: &Path, to: &Path, undo: &mut Undo) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn a_new_version_in_the_package_can_be_undone() {
@@ -677,21 +597,18 @@ mod tests {
     #[test]
     fn a_copy_that_cannot_be_synced_replaces_nothing() {
         let dir = temp("sync");
-        let source = dir.join("repo/app/sub");
-        let link = dir.join("link");
-        for top in [&source, &link] {
-            fs::create_dir_all(top).unwrap();
-            fs::write(top.join("file"), "x").unwrap();
-        }
+        let (source, link) = (dir.join("repo/app/file"), dir.join("link"));
+        fs::create_dir_all(dir.join("repo/app")).unwrap();
+        fs::write(&source, "x").unwrap();
+        fs::write(&link, "x").unwrap();
         // Nobody may read it, so it cannot be synced either.
-        let file = source.join("file");
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o000)).unwrap();
         let mut undo = Undo::default();
         assert!(replace_same(&dir, &source, &link, &mut undo).is_err());
         assert!(undo.moved.is_none() && newest_backup(&link).is_none());
-        assert_eq!(fs::read(link.join("file")).unwrap(), b"x");
+        assert_eq!(fs::read(&link).unwrap(), b"x");
 
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(replace_same(&dir, &source, &link, &mut undo), Ok(None));
         assert_eq!(fs::read_link(&link).unwrap(), source);
         assert!(newest_backup(&link).is_none());

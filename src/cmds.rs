@@ -104,12 +104,7 @@ pub fn config(ui: &Ui, path: Option<PathBuf>) -> Result<Outcome, String> {
 /// the folder from now on.
 fn configure(ui: &Ui, repo: Repo) -> Result<Outcome, String> {
     let file = repo.own_folder().join(repo::TOML);
-    let own = if repo::all_shared() {
-        repo.link(ui, "moy", &Path::new(repo::OWN).join(repo::TOML))
-    } else {
-        // deprecated: one link for the whole folder.
-        repo.link(ui, "moy", Path::new(repo::OWN))
-    };
+    let own = repo.link(ui, "moy", &Path::new(repo::OWN).join(repo::TOML));
     let mut run = Run::new(ui, repo, &[Package::empty("moy")]);
 
     // Our own link, left from a folder that is gone.
@@ -128,7 +123,7 @@ fn configure(ui: &Ui, repo: Repo) -> Result<Outcome, String> {
     }
     // A moy.toml that is only in the system moves into the package.
     let there = run.repo.state(ui, &own);
-    if !own.source.exists() && matches!(there, State::File | State::Folder) {
+    if !own.source.exists() && matches!(there, State::File) {
         check_can_take(ui, &own)?;
         run.take("moy", &own);
     } else {
@@ -198,22 +193,20 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
         None => run.hint_if_empty(&packages),
         _ => {}
     }
-    if repo::all_shared() {
-        let rows = shown.iter().flat_map(|(_, rows, _)| rows);
-        let links = rows.map(|(link, _)| *link);
-        let links: Vec<&Link> = links.filter(|l| disk::exists(&l.source)).collect();
-        for (i, (folder, files, folders)) in
-            run.repo.news(ui, &packages, &links).into_iter().enumerate()
-        {
-            let what = match (files, folders) {
-                (n, 0) => count(n, "file"),
-                (0, n) => count(n, "folder"),
-                (f, d) => format!("{}, {}", count(f, "file"), count(d, "folder")),
-            };
-            let space = if i == 0 { "\n" } else { "" };
-            let folder = ui.show(&ui.home.join(folder));
-            ui.say(&format!("{space}found new in {folder}: {what}"));
-        }
+    let rows = shown.iter().flat_map(|(_, rows, _)| rows);
+    let links = rows.map(|(link, _)| *link);
+    let links: Vec<&Link> = links.filter(|l| disk::exists(&l.source)).collect();
+    for (i, (folder, files, folders)) in
+        run.repo.news(ui, &packages, &links).into_iter().enumerate()
+    {
+        let what = match (files, folders) {
+            (n, 0) => count(n, "file"),
+            (0, n) => count(n, "folder"),
+            (f, d) => format!("{}, {}", count(f, "file"), count(d, "folder")),
+        };
+        let space = if i == 0 { "\n" } else { "" };
+        let folder = ui.show(&ui.home.join(folder));
+        ui.say(&format!("{space}found new in {folder}: {what}"));
     }
     Ok(run.worst)
 }
@@ -350,15 +343,6 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
             "{shown} is shared by many programs, choose something inside it"
         ));
     }
-    // deprecated: only with MOY_LIST=1 a folder is attached as a whole.
-    let point = repo::link_point(&rel);
-    if !repo::all_shared() && point != rel {
-        let whole = ui.show(&ui.home.join(&point));
-        return Err(format!(
-            "{whole} is attached as a whole, use: moy a {} {whole}",
-            plain(name)
-        ));
-    }
 
     let repo = open(ui)?;
     let name = &*repo.real_name(name);
@@ -379,22 +363,19 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     let link = repo.link(ui, name, &rel);
     let state = repo.state(ui, &link);
     let in_package = disk::exists(&link.source);
-    if repo::all_shared() {
-        let file = rel.file_name().unwrap_or_default();
-        if rule::is_rules(file) {
-            let file = file.to_string_lossy();
-            return Err(format!(
-                "{shown}: {file} is not a config, moy never links it"
-            ));
-        }
-        let folder = link.source.is_dir() || matches!(state, State::Folder);
-        let ask = if folder { rel.join("") } else { rel.clone() };
-        if package.rules.ignored(&ask) {
-            return Err(format!("{shown} is in {} of {}", rule::NAME, plain(name)));
-        }
+    let file = rel.file_name().unwrap_or_default();
+    if rule::is_rules(file) {
+        let file = file.to_string_lossy();
+        return Err(format!(
+            "{shown}: {file} is not a config, moy never links it"
+        ));
     }
-    // deprecated: with MOY_LIST=1 a folder is moved as a whole, further below.
-    if repo::all_shared() && (link.source.is_dir() || matches!(state, State::Folder)) {
+    let folder = link.source.is_dir() || matches!(state, State::Folder);
+    let ask = if folder { rel.join("") } else { rel.clone() };
+    if package.rules.ignored(&ask) {
+        return Err(format!("{shown} is in {} of {}", rule::NAME, plain(name)));
+    }
+    if folder {
         return take_folder(ui, repo, package, &link, &state);
     }
     if !in_package {
@@ -441,16 +422,16 @@ fn take_folder(
     let name = &*package.name;
     let mut known = package.links;
     known.retain(|l| l.rel.starts_with(&folder.rel) && !is_left(l, &repo.state(ui, l)));
-    let mut diff = disk::Diff::default();
+    let mut news = disk::News::default();
     if matches!(state, State::Folder) {
         let ignored = |sub: &Path| package.rules.ignored(&folder.rel.join(sub));
-        diff = disk::news(&folder.target, &folder.source, &ignored)?;
+        news = disk::news(&folder.target, &folder.source, &ignored)?;
     }
 
     let mut run = Run::new(ui, repo, &[Package::empty(name)]);
-    if known.is_empty() && diff.extra.is_empty() {
-        run.describe(&diff).iter().for_each(|line| ui.say(line));
-        if let Some((inner, _)) = diff.skips.first() {
+    if known.is_empty() && news.extra.is_empty() {
+        run.describe(&news).iter().for_each(|line| ui.say(line));
+        if let Some((inner, _)) = news.skips.first() {
             let inner = ui.show(&folder.target.join(inner));
             return Err(format!(
                 "{shown} has only folders to take, name one: moy a {} {inner}",
@@ -459,22 +440,22 @@ fn take_folder(
         }
         return Err(format!("{shown} has no files to take"));
     }
-    if !diff.extra.is_empty() && !ui.dry {
+    if !news.extra.is_empty() && !ui.dry {
         ui.say(&shown);
-        run.describe(&diff).iter().for_each(|line| ui.say(line));
-        let files = count(diff.extra.len(), "file");
+        run.describe(&news).iter().for_each(|line| ui.say(line));
+        let files = count(news.extra.len(), "file");
         ui.say(&format!("take {files} into {}?", ui.show(&folder.source)));
         if ui.ask(&["okay", "skip"], "skip") == "skip" {
             return Ok(Outcome::Left);
         }
-    } else if !diff.skips.is_empty() && !ui.dry {
+    } else if !news.skips.is_empty() && !ui.dry {
         ui.say(&shown);
-        run.describe(&diff).iter().for_each(|line| ui.say(line));
+        run.describe(&news).iter().for_each(|line| ui.say(line));
     }
     for link in &known {
         run.attach_listed(name, link);
     }
-    for sub in std::mem::take(&mut diff.extra) {
+    for sub in std::mem::take(&mut news.extra) {
         let link = run.repo.link(ui, name, &folder.rel.join(sub));
         if ui.dry {
             run.plan("attach", name, &link);
@@ -483,7 +464,7 @@ fn take_folder(
         }
     }
     if ui.dry {
-        run.describe(&diff).iter().for_each(|line| run.detail(line));
+        run.describe(&news).iter().for_each(|line| run.detail(line));
         ui.say(NO_CHANGE);
     }
     Ok(run.worst)
@@ -491,10 +472,10 @@ fn take_folder(
 
 /// Links and sockets do not belong into the dotfiles folder.
 fn check_can_take(ui: &Ui, link: &Link) -> Result<(), String> {
-    if let Some(odd) = disk::find(&link.target, &|_, m| !m.is_dir() && !m.is_file()) {
+    if !link.target.is_file() {
         return Err(format!(
             "{} is not a plain file, moy takes only files and folders",
-            ui.show(&odd)
+            ui.show(&link.target)
         ));
     }
     Ok(())
@@ -587,18 +568,10 @@ pub fn detach_file(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> 
     if rel.as_os_str().is_empty() || !there {
         return Err(missing());
     }
-    // deprecated: with MOY_LIST=1 a folder may have one link as a whole.
-    let whole = match state {
-        State::Folded(folder) => Some(folder.target),
-        _ if !repo::all_shared() => {
-            Some(ui.home.join(repo::link_point(rel))).filter(|point| *point != link.target)
-        }
-        _ => None,
-    };
-    if let Some(whole) = whole {
-        return Err(format!("{} is linked as a whole", ui.show(&whole)));
+    if let State::Folded(folder) = state {
+        return Err(format!("{} is linked as a whole", ui.show(&folder.target)));
     }
-    if repo::all_shared() && link.source.is_dir() {
+    if link.source.is_dir() {
         return Err(format!(
             "{shown} is a folder, name a file or the package: moy d {}",
             plain(name)
@@ -632,8 +605,7 @@ fn is_linked(state: &State) -> bool {
 /// Not attached, but the same content is there. Nothing to decide: attach
 /// replaces it by the link without a question.
 fn is_identical(link: &Link, state: &State) -> bool {
-    matches!(state, State::File | State::Folder)
-        && disk::same(&link.source, &link.target).unwrap_or(false)
+    matches!(state, State::File) && disk::same(&link.source, &link.target).unwrap_or(false)
 }
 
 /// `1 file`, `2 files`
@@ -819,12 +791,6 @@ impl<'a> Run<'a> {
         });
         self.finish(done, package, link);
         self.say_kept(kept.as_deref());
-        if done && disk::exists(&link.source.join(".git")) {
-            ui.say(&format!(
-                "{} has its own .git, an outer git repository will not store its files",
-                ui.show(&link.source)
-            ));
-        }
     }
 
     /// Attach a file, unless it is in .moyignore. A dead link is removed anyway.
@@ -913,38 +879,15 @@ impl<'a> Run<'a> {
     }
 
     /// Something else is in the way.
-    ///
-    /// deprecated: comparing folders, and the answer take for a folder. This only
-    /// happens with MOY_LIST=1, otherwise `link` is always a file. The answers
-    /// diff and take for two files stay.
     fn solve_conflict(&mut self, package: &str, link: &Link, state: &State) {
         let ui = self.ui;
         let path = ui.show(&link.target);
-        let mut extra = Vec::new();
-        let mut about = Vec::new();
-        if matches!(state, State::Folder) && link.source.is_dir() {
-            match disk::diff(&link.target, &link.source) {
-                Ok(diff) => {
-                    about = self.describe(&diff);
-                    extra = diff.extra;
-                }
-                Err(why) => about.push(format!("cannot compare, {why}")),
-            }
-        }
         // Two files: which one is wanted?
-        let files = repo::all_shared()
-            && matches!(state, State::File)
-            && link.source.is_file()
-            && link.target.is_file();
-        let mut words = if files {
-            vec!["diff", "take", "back"]
-        } else {
-            vec!["back"]
+        let files = matches!(state, State::File) && link.source.is_file() && link.target.is_file();
+        let words: &[_] = match files {
+            true => &["diff", "take", "back", "skip"],
+            false => &["back", "skip"],
         };
-        if !extra.is_empty() {
-            words.push("take");
-        }
-        words.push("skip");
 
         if ui.dry {
             match state {
@@ -954,7 +897,6 @@ impl<'a> Run<'a> {
                 }
                 _ => self.plan("choose", package, link),
             }
-            about.iter().for_each(|line| self.detail(line));
             self.detail(&words.join(" / "));
             return self.note(Outcome::Left);
         }
@@ -964,9 +906,8 @@ impl<'a> Run<'a> {
             State::Foreign(to) => ui.say(&format!("{path} is a link to {}", ui.show(to))),
             _ => ui.say(&format!("{path} already exists")),
         }
-        about.iter().for_each(|line| ui.say(line));
         let answer = loop {
-            match ui.ask(&words, "skip") {
+            match ui.ask(words, "skip") {
                 "diff" => self.show_diff(link),
                 answer => break answer,
             }
@@ -974,16 +915,11 @@ impl<'a> Run<'a> {
         if answer == "skip" {
             return self.finish(true, package, link);
         }
-        if files && answer == "take" {
+        if answer == "take" {
             return self.renew(package, link);
         }
         let aside = disk::next_backup(&link.target);
         let done = self.attempt(&format!("attach {path}"), |undo| {
-            if answer == "take" {
-                for sub in &extra {
-                    disk::copy_in(&link.target.join(sub), &link.source.join(sub), undo)?;
-                }
-            }
             disk::place(
                 &link.source,
                 &link.target,
@@ -1066,14 +1002,9 @@ impl<'a> Run<'a> {
         ui.say("");
     }
 
-    /// same, diff, here, stay
-    fn describe(&self, diff: &disk::Diff) -> Vec<String> {
+    /// here, skip, stay
+    fn describe(&self, news: &disk::News) -> Vec<String> {
         let mut lines = Vec::new();
-        match diff.same {
-            0 => {}
-            1 => lines.push("same   1 file".into()),
-            n => lines.push(format!("same   {n} files")),
-        }
         let limit = if self.ui.dry { usize::MAX } else { LISTED };
         let mut list = |word: &str, names: Vec<String>| {
             for (i, name) in names.iter().take(limit).enumerate() {
@@ -1086,16 +1017,15 @@ impl<'a> Run<'a> {
         };
         let name = |path: &Path| plain(&path.to_string_lossy());
         let names = |paths: &[PathBuf]| paths.iter().map(|p| name(p)).collect();
-        list("diff", names(&diff.differs));
-        list("here", names(&diff.extra));
-        let skips = diff.skips.iter();
+        list("here", names(&news.extra));
+        let skips = news.skips.iter();
         list(
             "skip",
             skips
                 .map(|(p, n)| format!("{} ({})", name(p), count(*n, "file")))
                 .collect(),
         );
-        let stays = diff.stays.iter();
+        let stays = news.stays.iter();
         list(
             "stay",
             stays
@@ -1111,7 +1041,7 @@ impl<'a> Run<'a> {
             State::Attached { own: true } | State::Orphaned(_)
         );
         self.detach_file(package, link);
-        if ours && repo::all_shared() && !self.ui.dry {
+        if ours && !self.ui.dry {
             self.remove_empty(link);
         }
     }

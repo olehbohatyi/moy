@@ -89,7 +89,6 @@ impl Home {
             .args(args.split_whitespace())
             .env("HOME", &self.0)
             .env_remove("MOY_STDIN")
-            .env_remove("MOY_LIST")
             .current_dir(folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -541,6 +540,42 @@ fn a_folder_with_other_files_is_no_conflict() {
 }
 
 #[test]
+fn a_folder_where_a_file_should_be() {
+    for path in [".rc", ".config/moy/moy.toml"] {
+        let home = Home::fresh(&[("abc/.rc", "mine"), ("moy/.config/moy/moy.toml", "# mine")]);
+        home.write(&format!("{path}/inner"), "keep");
+        if path == ".rc" {
+            home.moy("c ~/.dotfiles");
+        }
+        let args = if path == ".rc" {
+            "a abc"
+        } else {
+            "c ~/.dotfiles"
+        };
+        let ran = home.answer(args, "s\n");
+        assert_eq!(ran.code, 2, "{}", ran.out);
+        has(&ran, "already exists [b] back [s] skip");
+        assert_eq!(home.read(&format!("{path}/inner")), "keep");
+
+        assert_eq!(home.answer(args, "b\n").code, 0);
+        assert!(home.is_link(path));
+        assert_eq!(home.read(&format!("{path}.back/inner")), "keep");
+    }
+}
+
+#[test]
+fn a_folder_is_never_taken_as_moy_toml() {
+    let home = Home::fresh(&[]);
+    home.write(".config/moy/moy.toml/inner", "keep");
+    let ran = home.answer("c ~/.dotfiles", "b\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "already exists [b] back [s] skip");
+    assert!(home.at(".dotfiles/moy/.config/moy/moy.toml").is_file());
+    assert!(home.is_link(".config/moy/moy.toml"));
+    assert_eq!(home.read(".config/moy/moy.toml.back/inner"), "keep");
+}
+
+#[test]
 fn foreign_link() {
     let home = Home::with(&[("tmux/.tmux.conf", "mine")]);
     home.write("other/tmux.conf", "other");
@@ -723,6 +758,17 @@ fn refuses_to_take() {
         has(&ran, why);
         assert_eq!(home.snapshot(), before, "{args}");
     }
+}
+
+#[test]
+fn a_pipe_cannot_be_taken() {
+    let home = Home::with(&[]);
+    let made = Command::new("mkfifo").arg(home.at(".pipe")).status();
+    assert!(made.unwrap().success());
+    let ran = home.moy("a x ~/.pipe");
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    has(&ran, "~/.pipe is not a plain file");
+    assert!(!home.exists(".dotfiles/x"));
 }
 
 #[test]
@@ -912,7 +958,6 @@ fn moyignore_needs_no_git() {
         .arg("s")
         .env("HOME", home.at(""))
         .env("PATH", home.at("no"))
-        .env_remove("MOY_LIST")
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&ran.stdout);
@@ -1130,7 +1175,6 @@ fn a_shared_folder_is_known_in_any_case() {
         let ran = Command::new(env!("CARGO_BIN_EXE_moy"))
             .args(["a", package, path])
             .env("HOME", home.at(""))
-            .env_remove("MOY_LIST")
             .stdin(Stdio::null())
             .output()
             .unwrap();

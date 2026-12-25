@@ -8,19 +8,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Every folder is shared: moy goes inside and links only files.
-///
-/// deprecated: MOY_LIST=1 brings back the way of 0.1.0, where only the folders
-/// in SHARED are shared and any other folder gets one link as a whole. To be
-/// removed together with everything that is marked as deprecated.
-pub fn all_shared() -> bool {
-    std::env::var_os("MOY_LIST").is_none_or(|v| v != "1")
-}
-
 /// Folders of many programs. They are never moved into a package as a whole,
 /// may be links to somewhere else, and stay when they are empty.
-///
-/// deprecated: as the list of folders that moy goes inside.
 const SHARED: &[&str] = &[
     ".config",
     ".config/systemd",
@@ -49,21 +38,6 @@ pub fn is_shared(rel: &Path) -> bool {
     SHARED
         .iter()
         .any(|s| rel.as_os_str().eq_ignore_ascii_case(s))
-}
-
-/// The part of `rel` that gets the link: `.config/nvim/init.lua` is reached
-/// through a link at `.config/nvim`.
-///
-/// deprecated: only for MOY_LIST=1. Otherwise every file has its own link.
-pub fn link_point(rel: &Path) -> PathBuf {
-    let mut point = PathBuf::new();
-    for part in rel.components() {
-        point.push(part);
-        if !is_shared(&point) {
-            break;
-        }
-    }
-    point
 }
 
 pub struct Repo {
@@ -164,8 +138,8 @@ impl Repo {
         Repo::remembered_by_folder(ui)
     }
 
-    /// deprecated: moy 0.1.0 linked its whole folder. Still needed to find the
-    /// dotfiles of somebody who comes from there.
+    /// moy 0.1.0 linked its whole folder. This finds the dotfiles of somebody who
+    /// comes from there.
     fn remembered_by_folder(ui: &Ui) -> Option<PathBuf> {
         let real = ui.home.join(OWN).canonicalize().ok()?;
         // A plain folder, not a link. Matters if the user is called moy.
@@ -270,9 +244,6 @@ impl Repo {
     /// name of the package. Nothing remembers them, so this looks into the home
     /// folder and into each folder there that a package has too.
     fn orphans(&self, ui: &Ui) -> Vec<(String, Link)> {
-        if !all_shared() {
-            return Vec::new();
-        }
         let roots = disk::names(&self.root, &|kind| kind.is_dir()).into_iter();
         let roots: Vec<PathBuf> = roots
             .filter(|name| !name.to_string_lossy().starts_with('.'))
@@ -490,39 +461,37 @@ impl Repo {
     }
 
     pub fn state(&self, ui: &Ui, link: &Link) -> State {
-        if all_shared() {
-            // Most links are fine, and this tells it with the least work: the
-            // link is just as moy makes it, its file is there, and no folder
-            // around the two is a link. Anything else is looked at more closely below.
-            let real = ui.real_home().join(&link.rel);
-            let above = link.target.parent().and_then(|p| p.canonicalize().ok());
-            // As text: for a path, a slash at the end makes no difference.
-            let same = |to: PathBuf| to.as_os_str() == link.source.as_os_str();
-            let inside = |p: &&Path| *p != self.root;
-            if fs::read_link(&link.target).is_ok_and(same)
-                && fs::symlink_metadata(&link.source).is_ok_and(|m| m.is_file())
-                && above.as_deref() == real.parent()
-                && !real.starts_with(&self.root)
-                && !link
-                    .source
-                    .ancestors()
-                    .skip(1)
-                    .take_while(inside)
-                    .any(Path::is_symlink)
-            {
-                return State::Attached { own: true };
-            }
-            // First, so that nothing changes behind such a link. Also for what is
-            // not in a package yet: nothing is taken from there.
-            if let Some((above, to)) = self.foreign_above(ui, link) {
-                let (above, to) = (ui.show(&above), ui.show(&to));
-                return State::Blocked(format!("{above} is a link to {to}"));
-            }
-            if disk::exists(&link.source)
-                && let Some(folder) = self.folder_link(ui, link)
-            {
-                return State::Folded(folder);
-            }
+        // Most links are fine, and this tells it with the least work: the
+        // link is just as moy makes it, its file is there, and no folder
+        // around the two is a link. Anything else is looked at more closely below.
+        let real = ui.real_home().join(&link.rel);
+        let above = link.target.parent().and_then(|p| p.canonicalize().ok());
+        // As text: for a path, a slash at the end makes no difference.
+        let same = |to: PathBuf| to.as_os_str() == link.source.as_os_str();
+        let inside = |p: &&Path| *p != self.root;
+        if fs::read_link(&link.target).is_ok_and(same)
+            && fs::symlink_metadata(&link.source).is_ok_and(|m| m.is_file())
+            && above.as_deref() == real.parent()
+            && !real.starts_with(&self.root)
+            && !link
+                .source
+                .ancestors()
+                .skip(1)
+                .take_while(inside)
+                .any(Path::is_symlink)
+        {
+            return State::Attached { own: true };
+        }
+        // First, so that nothing changes behind such a link. Also for what is
+        // not in a package yet: nothing is taken from there.
+        if let Some((above, to)) = self.foreign_above(ui, link) {
+            let (above, to) = (ui.show(&above), ui.show(&to));
+            return State::Blocked(format!("{above} is a link to {to}"));
+        }
+        if disk::exists(&link.source)
+            && let Some(folder) = self.folder_link(ui, link)
+        {
+            return State::Folded(folder);
         }
         // The nearest folder above that exists.
         let mut above = link.target.parent();
@@ -560,9 +529,7 @@ impl Repo {
             if link.target.canonicalize().ok() == Some(link.source.clone()) {
                 return State::Attached { own: true };
             }
-            if all_shared()
-                && let Some(source) = self.orphan(&link.target, &link.rel)
-            {
+            if let Some(source) = self.orphan(&link.target, &link.rel) {
                 return State::Orphaned(source);
             }
             return match fs::read_link(&link.target) {
@@ -599,16 +566,16 @@ fn collect(ui: &Ui, dir: &Path, rel: &Path, package: &mut Package) -> Result<(),
         if name == ".git" || name == ".DS_Store" {
             continue;
         }
-        let rules = all_shared() && rule::is_rules(&name);
+        let rules = rule::is_rules(&name);
         if rules && name == rule::NAME {
             package.rules.read(dir, rel)?;
         }
         let rel = rel.join(&name);
         let meta = fs::symlink_metadata(&source)
             .map_err(|e| format!("{}: {}", ui.show(&source), reason(&e)))?;
-        if meta.is_dir() && (all_shared() || is_shared(&rel)) {
+        if meta.is_dir() {
             collect(ui, dir, &rel, package)?;
-        } else if meta.is_dir() || meta.is_file() {
+        } else if meta.is_file() {
             package.links.push(Link {
                 // No config, but a link made by an earlier version is worth a line.
                 ignored: rules,
@@ -659,28 +626,4 @@ fn clean(path: &Path) -> PathBuf {
         }
     }
     clean
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn links_go_below_shared_folders() {
-        for (path, point) in [
-            (".zshrc", ".zshrc"),
-            (".abc/x/y", ".abc"),
-            (".config/nvim/init.lua", ".config/nvim"),
-            (".config/starship.toml", ".config/starship.toml"),
-            (".ssh/config", ".ssh/config"),
-            (".local/share/foo/bar", ".local/share/foo"),
-            (
-                "Library/Application Support/Code/User",
-                "Library/Application Support/Code",
-            ),
-            (".config", ".config"),
-        ] {
-            assert_eq!(link_point(Path::new(path)), Path::new(point));
-        }
-    }
 }
