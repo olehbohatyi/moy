@@ -390,3 +390,4 @@ One milestone per heading, one issue per row, in this order.
 | Switch to another folder with `moy c [path]` | Today: `moy d`, then `moy c [path]` |
 | Binaries for Linux and Apple Silicon | Turn the CI and release jobs into a matrix |
 | Publish on crates.io | GitHub Releases is enough for now |
+| Support for files with secrets | Today: keep them out of the dotfiles folder. The README gives a tip for GitHub |
