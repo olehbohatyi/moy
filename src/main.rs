@@ -5,6 +5,7 @@ compile_error!("moy supports macOS and Linux only");
 
 mod cmds;
 mod cnfg;
+mod diff;
 mod disk;
 mod repo;
 mod rule;

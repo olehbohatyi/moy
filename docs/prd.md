@@ -260,7 +260,7 @@ The first letter is enough. Enter, end of input, or no terminal give the default
 
 `take` copies the old version to the backup first, then puts the new one into the package in one step, and then sets the link. A failure on the way brings the old version back.
 
-`diff` runs the `diff` of the system, `-` is the package and `+` the system. For files that are not text it only shows both sizes.
+`diff` compares line by line, `-` is the package and `+` the system. Each part starts with its line number in the system. `moy` does this itself and runs no other program. For files that are not text it only shows both sizes.
 
 ### 8.8 Failures
 
@@ -292,7 +292,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 ## 9. Technical
 
 - Rust, edition 2024, no third-party crates. The version is pinned in `rust-toolchain.toml`, for CI and the release too, and updated by hand.
-- `main.rs` arguments, `cmds.rs` the commands, `repo.rs` folder, packages and states, `disk.rs` changes on disk, `cnfg.rs` `moy.toml`, `rule.rs` `.moyignore`, `term.rs` output and questions. File names have four letters.
+- `main.rs` arguments, `cmds.rs` the commands, `repo.rs` folder, packages and states, `disk.rs` changes on disk, `diff.rs` the difference between two texts, `cnfg.rs` `moy.toml`, `rule.rs` `.moyignore`, `term.rs` output and questions. File names have four letters.
 - Unit tests next to the code. `tests/runs.rs` runs the real binary in a temporary home folder. One test there does random things, and every command of `moy` among them has to keep the content of every file somewhere.
 - Only macOS on Intel is supported, built for 10.12 and later. CI, tests and the release use only this system, like `boy`.
 - The Linux parts of the code stay, but are not tested or released for now.

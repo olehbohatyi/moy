@@ -428,13 +428,13 @@ fn diff_shows_the_difference_and_asks_again() {
     let expected = [
         "- ~/.dotfiles/zsh/.zshrc",
         "+ ~/.zshrc",
-        "@@ -1,3 +1,3 @@",
+        "line 1",
         " a",
         "-\tb",
         "-c",
         "+\tx\\u{1b}[31m",
         "+c",
-        "\\ no newline at end of file",
+        "\\ no line break at the end",
     ];
     assert_eq!(
         ran.out.matches(&expected.join("\n")).count(),

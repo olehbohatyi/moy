@@ -2,6 +2,7 @@
 
 use crate::Outcome;
 use crate::cnfg;
+use crate::diff;
 use crate::disk::{self, Undo};
 use crate::repo::{self, Link, Package, Repo, State};
 use crate::rule;
@@ -1028,41 +1029,20 @@ impl<'a> Run<'a> {
         if ours == new {
             return ui.say("the same text, but only one of them is a program");
         }
-        let is_text = |text: &[u8]| !text.contains(&0) && std::str::from_utf8(text).is_ok();
-        if !is_text(ours) || !is_text(new) {
+        let texts = [ours, new].map(|text| std::str::from_utf8(text).ok());
+        let [Some(old), Some(now)] = texts.map(|text| text.filter(|t| !t.contains('\0'))) else {
             ui.say("not text");
             for ((sign, path), text) in names.iter().zip([ours, new]) {
-                ui.change(&format!(
-                    "{sign} {}   {}",
-                    ui.show(path),
-                    count(text.len(), "byte")
-                ));
+                let size = count(text.len(), "byte");
+                ui.change(&format!("{sign} {}   {size}", ui.show(path)));
             }
             return;
-        }
-        let ran = std::process::Command::new("diff")
-            .args(["-a", "-u", "--"])
-            .args([&link.source, &link.target])
-            .env("LC_ALL", "C")
-            .output();
-        let text = match ran {
-            // 1 means that there is a difference.
-            Ok(ran) if ran.status.code() == Some(1) => ran.stdout,
-            Ok(_) => return ui.say("diff failed"),
-            Err(e) => return ui.say(&format!("cannot run diff: {}", reason(&e))),
         };
         for (sign, path) in names {
             ui.change(&format!("{sign} {}", ui.show(path)));
         }
-        // The first two lines are the names, with dates.
-        for line in String::from_utf8_lossy(&text)
-            .split_terminator('\n')
-            .skip(2)
-        {
-            match line.starts_with('\\') {
-                true => ui.change(&line.to_lowercase()),
-                false => ui.change(line),
-            }
+        for line in diff::lines(old, now) {
+            ui.change(&line);
         }
     }
 
