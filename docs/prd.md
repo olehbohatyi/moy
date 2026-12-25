@@ -20,7 +20,7 @@ Existing dotfile managers either do too much (templates, encryption, git branche
 
 1. **Keep it simple.** Four commands, one option.
 2. **Never lose a file.** Rename instead of delete, ask first, Enter is always the safe answer.
-3. **Know little about git.** `moy` works with a folder. How the folder got there is not its business. It only lets git apply the rules in `.moyignore`, because the syntax is git's. `.gitignore` is not read.
+3. **Know little about git.** `moy` works with a folder. How the folder got there is not its business. It does not need git: `.moyignore` only has the same syntax as `.gitignore`, and `moy` reads it itself. `.gitignore` is not read.
 4. **No bookkeeping.** The folder structure and the links are the whole state.
 5. **Even words.** See section 5.
 
@@ -105,7 +105,7 @@ Every folder in the root is a package, except names that start with a dot. Files
 
 - An ignored folder is not read.
 - `moy.toml` itself cannot be ignored.
-- Git reads the rules in a temporary folder with nothing else in it. So no setting of git matters, and the dotfiles folder does not have to be a repository. Without a `.moyignore`, git is not needed.
+- `moy` reads the rules itself, so git does not have to be installed, and no setting of git matters. The answers are the ones of git: a test compares them for random rules.
 
 ### 7.3 First run
 
@@ -382,6 +382,7 @@ One milestone per heading, one issue per row, in this order.
 | 22 | Add the answers `diff` and `take` to a conflict | A newer config in the system can be compared and taken into the package | design first, then pull request |
 | 23 | Write a copy to the disk before the original is removed | A power cut cannot lose a file | pull request |
 | 24 | Test random actions | After any of them, every file still exists somewhere | pull request |
+| 25 | Read `.moyignore` without git | `moy s` works on a computer without git, the answers are the ones of git | pull request |
 
 ### Later, if needed
 

@@ -758,6 +758,28 @@ fn moy_leaves_alone_what_is_in_moyignore() {
 }
 
 #[test]
+fn moyignore_needs_no_git() {
+    let home = Home::with(&[("amm/.ammonite/a.sc", "a"), ("amm/.ammonite/b.jar", "b")]);
+    home.write(".dotfiles/amm/.ammonite/.moyignore", "*\n!*.sc\n");
+    home.write(".ammonite/cache/x.sc", "x");
+    home.write(".ammonite/new.sc", "n");
+    let ran = Command::new(env!("CARGO_BIN_EXE_moy"))
+        .arg("s")
+        .env("HOME", home.at(""))
+        .env("PATH", home.at("no"))
+        .env_remove("MOY_LIST")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&ran.stdout);
+    assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+    assert!(
+        out.contains("~/.ammonite/a.sc") && !out.contains("b.jar"),
+        "{out}"
+    );
+    assert!(out.contains("found new in ~/.ammonite: 1 file\n"), "{out}");
+}
+
+#[test]
 fn rules_count_for_everything_below_and_the_nearest_wins() {
     let home = Home::with(&[
         ("x/.x/one.log", "1"),
