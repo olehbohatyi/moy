@@ -5,7 +5,7 @@ use crate::cnfg;
 use crate::disk::{self, Undo};
 use crate::repo::{self, Link, Package, Repo, State};
 use crate::rule;
-use crate::term::{Ui, reason};
+use crate::term::{Ui, plain, reason};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -193,7 +193,7 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
         }
     }
     match name {
-        Some(n) if shown.is_empty() => return Err(format!("nothing found for {n}")),
+        Some(n) if shown.is_empty() => return Err(format!("nothing found for {}", plain(n))),
         None => run.hint_if_empty(&packages),
         _ => {}
     }
@@ -354,7 +354,8 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     if !repo::all_shared() && point != rel {
         let whole = ui.show(&ui.home.join(&point));
         return Err(format!(
-            "{whole} is attached as a whole, use: moy a {name} {whole}"
+            "{whole} is attached as a whole, use: moy a {} {whole}",
+            plain(name)
         ));
     }
 
@@ -388,7 +389,7 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
         let folder = link.source.is_dir() || matches!(state, State::Folder);
         let ask = if folder { rel.join("") } else { rel.clone() };
         if package.rules.ignored(&[ask])?.contains(&rel) {
-            return Err(format!("{shown} is in {} of {name}", rule::NAME));
+            return Err(format!("{shown} is in {} of {}", rule::NAME, plain(name)));
         }
     }
     // deprecated: with MOY_LIST=1 a folder is moved as a whole, further below.
@@ -458,7 +459,8 @@ fn take_folder(
         if let Some((inner, _)) = diff.skips.first() {
             let inner = ui.show(&folder.target.join(inner));
             return Err(format!(
-                "{shown} has only folders to take, name one: moy a {name} {inner}"
+                "{shown} has only folders to take, name one: moy a {} {inner}",
+                plain(name)
             ));
         }
         return Err(format!("{shown} has no files to take"));
@@ -580,7 +582,7 @@ pub fn detach_file(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> 
     let name = &*repo.real_name(name);
     let package = known(ui, &repo, name)?;
     let path = repo::expand(ui, path)?;
-    let missing = || format!("{} is not in the package {name}", ui.show(&path));
+    let missing = || format!("{} is not in the package {}", ui.show(&path), plain(name));
     let rel = repo::below_home(ui, &path).ok_or_else(missing)?;
     let rel = &*disk::real_names(&repo.root.join(name), &rel);
     let shown = ui.show(&ui.home.join(rel));
@@ -604,7 +606,8 @@ pub fn detach_file(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> 
     }
     if repo::all_shared() && link.source.is_dir() {
         return Err(format!(
-            "{shown} is a folder, name a file or the package: moy d {name}"
+            "{shown} is a folder, name a file or the package: moy d {}",
+            plain(name)
         ));
     }
     let mut run = Run::new(ui, repo, std::slice::from_ref(&package));
@@ -654,14 +657,21 @@ fn known(ui: &Ui, repo: &Repo, name: &str) -> Result<Package, String> {
     {
         return Ok(package);
     }
-    Err(format!("no package {name} in {}", ui.show(&repo.root)))
+    Err(format!(
+        "no package {} in {}",
+        plain(name),
+        ui.show(&repo.root)
+    ))
 }
 
 // ------------------------------------------------------------- one at a time
 
 impl<'a> Run<'a> {
     fn new(ui: &'a Ui, repo: Repo, packages: &[Package]) -> Run<'a> {
-        let width = packages.iter().map(|p| p.name.chars().count()).max();
+        let width = packages
+            .iter()
+            .map(|p| plain(&p.name).chars().count())
+            .max();
         Run {
             ui,
             repo,
@@ -724,7 +734,7 @@ impl<'a> Run<'a> {
 
     /// Make the first column as wide as these names need.
     fn fit<'n>(&mut self, names: impl Iterator<Item = &'n str>) {
-        let width = names.map(|n| n.chars().count()).max();
+        let width = names.map(|n| plain(n).chars().count()).max();
         self.width = width.unwrap_or(0).max(3);
     }
 
@@ -754,7 +764,7 @@ impl<'a> Run<'a> {
         };
         self.ui.say(&format!(
             "{} cannot be attached, {} is a link, the dotfiles folder holds only files",
-            package.name,
+            plain(&package.name),
             self.ui.show(stray)
         ));
         self.note(Outcome::Left);
@@ -988,21 +998,22 @@ impl<'a> Run<'a> {
                 lines.push(format!("       and {more} more, see --dry-run"));
             }
         };
-        let plain = |paths: &[PathBuf]| paths.iter().map(|p| p.display().to_string()).collect();
-        list("diff", plain(&diff.differs));
-        list("here", plain(&diff.extra));
+        let name = |path: &Path| plain(&path.to_string_lossy());
+        let names = |paths: &[PathBuf]| paths.iter().map(|p| name(p)).collect();
+        list("diff", names(&diff.differs));
+        list("here", names(&diff.extra));
         let skips = diff.skips.iter();
         list(
             "skip",
             skips
-                .map(|(p, n)| format!("{} ({})", p.display(), count(*n, "file")))
+                .map(|(p, n)| format!("{} ({})", name(p), count(*n, "file")))
                 .collect(),
         );
         let stays = diff.stays.iter();
         list(
             "stay",
             stays
-                .map(|(p, why)| format!("{} ({why})", p.display()))
+                .map(|(p, why)| format!("{} ({why})", name(p)))
                 .collect(),
         );
         lines

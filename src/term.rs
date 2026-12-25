@@ -11,13 +11,37 @@ pub struct Ui {
     can_ask: bool,
 }
 
+/// A name for the screen: codes for the terminal, line breaks, and characters
+/// that turn the direction of the text are written out, like `\u{1b}`.
+pub fn plain(name: &str) -> String {
+    escape(name, |_| false)
+}
+
+/// The last guard, for whole messages: their own line breaks stay.
+fn message(text: &str) -> String {
+    escape(text, |c| c == '\n')
+}
+
+fn escape(text: &str, stays: impl Fn(char) -> bool) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let turns = matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        if (c.is_control() || turns) && !stays(c) {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Print without panicking when the reader is gone (`moy s | head`).
-pub fn raw(text: &str) {
+fn raw(text: &str) {
     let _ = io::stdout().write_all(text.as_bytes());
 }
 
 pub fn err(text: &str) {
-    let _ = writeln!(io::stderr(), "{text}");
+    let _ = writeln!(io::stderr(), "{}", message(text));
 }
 
 /// Show a path with `~`, where there is no `Ui` at hand: in error messages.
@@ -31,8 +55,8 @@ pub fn show(path: &Path) -> String {
 fn tilde(path: &Path, homes: &[&Path]) -> String {
     match homes.iter().find_map(|home| path.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".into(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
+        Some(rest) => format!("~/{}", plain(&rest.to_string_lossy())),
+        None => plain(&path.to_string_lossy()),
     }
 }
 
@@ -47,9 +71,13 @@ impl Ui {
             .map(PathBuf::from)
             .filter(|h| h.is_absolute())
             .ok_or("home folder is not known, set HOME")?;
-        let real_home = home
-            .canonicalize()
-            .map_err(|e| format!("cannot open {}: {}", home.display(), reason(&e)))?;
+        let real_home = home.canonicalize().map_err(|e| {
+            format!(
+                "cannot open {}: {}",
+                plain(&home.to_string_lossy()),
+                reason(&e)
+            )
+        })?;
         let stdout_tty = io::stdout().is_terminal();
         Ok(Ui {
             home,
@@ -79,7 +107,7 @@ impl Ui {
     }
 
     pub fn say(&self, text: &str) {
-        raw(&format!("{text}\n"));
+        raw(&format!("{}\n", message(text)));
     }
 
     /// One line of status or plan: package, word, path.
@@ -90,9 +118,13 @@ impl Ui {
             "conflict" | "choose" => ("\x1b[31m", "\x1b[0m"),
             _ => ("\x1b[33m", "\x1b[0m"),
         };
-        self.say(&format!(
-            "{package:width$}   {}{word}{}   {path}",
-            paint.0, paint.1
+        // The colors are codes too, so this does not go through `say`.
+        raw(&format!(
+            "{:width$}   {}{word}{}   {}\n",
+            plain(package),
+            paint.0,
+            paint.1,
+            message(path)
         ));
     }
 
