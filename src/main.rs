@@ -64,20 +64,18 @@ fn run(args: Vec<OsString>) -> Result<Outcome, String> {
     let Some(command) = words.next() else {
         return cmds::help(&ui, true);
     };
-    let (first, second) = (words.next(), words.next());
-    let too_many = || Err("too many arguments, run moy for help".to_string());
-    if words.next().is_some() {
-        return too_many();
-    }
     let command = command.to_string_lossy();
+    let name = words.next();
+    let paths: Vec<PathBuf> = words.map(PathBuf::from).collect();
+    let too_many = || Err("too many arguments, run moy for help".to_string());
 
     if matches!(&*command, "c" | "config") {
-        if second.is_some() {
+        if !paths.is_empty() {
             return too_many();
         }
-        return cmds::config(&ui, first.map(PathBuf::from));
+        return cmds::config(&ui, name.map(PathBuf::from));
     }
-    let name = match first {
+    let name = match name {
         Some(word) => Some(
             word.into_string()
                 .map_err(|_| "a package name must be valid utf-8".to_string())?
@@ -86,17 +84,15 @@ fn run(args: Vec<OsString>) -> Result<Outcome, String> {
         ),
         None => None,
     };
-    match (&*command, name, second) {
-        ("a" | "attach", Some(name), Some(path)) => cmds::take_in(&ui, &name, &PathBuf::from(path)),
-        ("a" | "attach", Some(name), None) => cmds::attach_one(&ui, &name),
+    match (&*command, name.as_deref(), &*paths) {
         ("a" | "attach", None, _) => cmds::attach_all(&ui),
-        ("d" | "detach", Some(name), None) => cmds::detach_one(&ui, &name),
-        ("d" | "detach", Some(name), Some(path)) => {
-            cmds::detach_file(&ui, &name, &PathBuf::from(path))
-        }
+        ("a" | "attach", Some(name), []) => cmds::attach_one(&ui, name),
+        ("a" | "attach", Some(name), paths) => cmds::each(&ui, name, paths, cmds::take_in),
         ("d" | "detach", None, _) => cmds::detach_all(&ui),
-        ("s" | "status", name, None) => cmds::status(&ui, name.as_deref()),
-        ("s" | "status", _, _) => too_many(),
+        ("d" | "detach", Some(name), []) => cmds::detach_one(&ui, name),
+        ("d" | "detach", Some(name), paths) => cmds::each(&ui, name, paths, cmds::detach_file),
+        ("s" | "status", name, []) => cmds::status(&ui, name),
+        ("s" | "status", ..) => too_many(),
         _ => Err(format!(
             "unknown command {}, run moy for help",
             term::plain(&command)

@@ -170,9 +170,10 @@ nvim   detached   ~/.config/nvim (old folder link, 2 files)
 Below the list, status tells about new files and folders:
 
 ```
-found new in ~/.abc: 1 file, 1 folder
+found new in ~/.abc: new.toml, cache/
 ```
 
+- Files first, then folders, at most three names: `a, b, c, 5 more`.
 - It is only a notice: no question, the same exit code. `moy a` does not show it and never adds something new on its own.
 - `moy` looks in the folders where the packages shown have a file directly, and not in the folders above them. Not in the home folder, and not in the folders of many programs in 7.2.
 - Not counted: links, backups, what is in any package, what is in `.moyignore` of any package with this folder, and a folder that has nothing else in it.
@@ -210,6 +211,7 @@ Identical means the same size, bytes and executable bits. Dates are ignored.
 - A folder: list what is new, ask `okay` or `skip`, then move file by file. The folder stays. Only files directly in it are taken; a folder inside is one line, `skip   cache/ (150 files)`, and is added by its own path. The question lists up to 20 names per word, a dry run lists all.
 - Not taken from a folder, shown as `stay`: links, a nested `.git`, `.gitignore`, and what is in `.moyignore`.
 - Only in the package: attach.
+- Several paths, as the shell makes them of `~/.config/nvim/*.lua`: one after the other. One that fails does not stop the rest. The same holds for `moy d`.
 - In both: the questions of 8.2.
 - Refused: paths outside home, the folders of many programs in 7.2, links.
 - Names are taken from the disk, not from the command: macOS finds `~/.zshrc` also as `~/.ZSHRC`. If the package has the file already, its name counts. The same holds for `moy d [name] [path]` and for the name of a package.
@@ -229,7 +231,7 @@ moy will start anew
 - `moy d [name] [path]` does the same for one file. The next `moy a` links it again, unless it is in `.moyignore`.
 - Folders that are empty afterwards are removed, except those of many programs in 7.2.
 - The files stay in the dotfiles folder. Unless `undo` brings back a backup, a program has no config until the next attach.
-- If a backup exists, `moy` asks `undo` or `skip`. `undo` brings back the newest one. This also works later, when the link is already gone.
+- If a backup exists, `moy` asks `diff`, `undo` or `skip`. `undo` brings back the newest one. After `take` that is the old version of the package. `moy` does not remember where a backup is from, but `diff` shows how it differs from the package: `dots` and `back`. This also works later, when the link is already gone.
 - `moy` itself goes last. The next run is a first run.
 
 ### 8.5 Dry run
@@ -408,6 +410,7 @@ One milestone per heading, one issue per row, in this order.
 | 25 | Read `.moyignore` without git | `moy s` works on a computer without git, the answers are the ones of git | pull request |
 | 26 | Repair the links after the dotfiles folder has moved | `mv`, `moy c [path]` and `moy a` are enough | pull request |
 | 27 | Fix small faults in status, detach and help | One unreadable folder does not stop the rest, `moy` always shows the help | pull request |
+| 28 | Take several files, name new files, compare a backup | `moy a nvim ~/.config/nvim/*.lua` works, `moy s` gives names, `moy d` offers `diff` | pull request |
 
 ### Later, if needed
 
