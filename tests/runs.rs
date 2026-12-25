@@ -564,6 +564,18 @@ fn a_folder_where_a_file_should_be() {
 }
 
 #[test]
+fn a_folder_is_never_taken_as_moy_toml() {
+    let home = Home::fresh(&[]);
+    home.write(".config/moy/moy.toml/inner", "keep");
+    let ran = home.answer("c ~/.dotfiles", "b\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "already exists [b] back [s] skip");
+    assert!(home.at(".dotfiles/moy/.config/moy/moy.toml").is_file());
+    assert!(home.is_link(".config/moy/moy.toml"));
+    assert_eq!(home.read(".config/moy/moy.toml.back/inner"), "keep");
+}
+
+#[test]
 fn foreign_link() {
     let home = Home::with(&[("tmux/.tmux.conf", "mine")]);
     home.write("other/tmux.conf", "other");
