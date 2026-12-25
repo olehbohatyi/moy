@@ -307,6 +307,10 @@ impl Repo {
     /// is gone. A link by hand to another path of the dotfiles is not ours.
     fn orphan(&self, target: &Path, rel: &Path) -> Option<PathBuf> {
         let to = fs::read_link(target).ok()?;
+        // The system may find something where the text of the link does not.
+        if target.exists() {
+            return None;
+        }
         // Stow makes relative links.
         let to = match to.is_absolute() {
             true => clean(&to),

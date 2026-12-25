@@ -1220,6 +1220,39 @@ fn attach_removes_a_dead_folder_link_of_what_it_does_not_attach() {
 }
 
 #[test]
+fn a_dead_folder_link_that_another_package_opens() {
+    let toml = "[skip]\nmacos = [\"xyz\"]\nlinux = [\"xyz\"]\n";
+    for (file, text) in [
+        ("xyz/.moyignore", ".abc/a"),
+        ("moy/.config/moy/moy.toml", toml),
+    ] {
+        let home = Home::with(&[("two/.abc/b", "two"), ("xyz/.abc/a", "one")]);
+        home.write(&format!(".dotfiles/{file}"), text);
+        symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+        let ran = home.all("back\n");
+        assert_eq!(ran.code, 0, "{}", ran.out);
+        assert!(home.is_link(".abc/b"), "{}", ran.out);
+        assert!(!home.exists(".abc/a"), "{}", ran.out);
+        assert!(!home.exists(".abc.back"), "{}", ran.out);
+    }
+}
+
+/// The text of the link names a path that is gone, but the system follows the
+/// link on the way and finds a file.
+#[test]
+fn a_link_that_only_looks_dead_stays() {
+    let home = Home::with(&[("abc/.other", "x")]);
+    home.write("far/x", "one");
+    fs::create_dir(home.at("far/d")).unwrap();
+    symlink(home.at("far/d"), home.at(".dotfiles/abc/d")).unwrap();
+    symlink(home.at(".dotfiles/abc/d/../x"), home.at("x")).unwrap();
+    assert_eq!(home.read("x"), "one");
+    assert!(!home.moy("s").out.contains("orphaned"));
+    home.answer("d", "okay\n");
+    assert_eq!(home.read("x"), "one");
+}
+
+#[test]
 fn one_dead_folder_link_of_two_packages_is_detached_once() {
     let home = Home::with(&[("xyz/.abc/a", "one"), ("two/.abc/b", "two")]);
     symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();

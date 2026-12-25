@@ -828,6 +828,9 @@ impl<'a> Run<'a> {
         let state = self.repo.state(ui, link);
         let what = format!("attach {}", ui.show(&link.target));
         match &state {
+            // Not wanted: its dead link may go, and nothing else happens. Another
+            // package may have opened the folder in the meantime.
+            _ if link.ignored && !matches!(state, State::Attached { .. } | State::Orphaned(_)) => {}
             State::Attached { .. } | State::Blocked(_) => self.row(package, link, &state),
             State::Folded(folder) => {
                 if ui.dry {
@@ -858,8 +861,6 @@ impl<'a> Run<'a> {
                 });
                 self.finish(done, package, link);
             }
-            // Its dead link is gone already.
-            State::Detached if link.ignored => {}
             State::Detached => {
                 if ui.dry {
                     return self.plan("attach", package, link);
