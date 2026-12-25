@@ -301,10 +301,6 @@ linux = ["aerospace"]
 
 Skipped packages are not attached and not shown, unless they are attached already. Detach still works. Anything unknown in the file is an error with a line number.
 
-### 8.11 The old way (deprecated)
-
-`moy` 0.1.0 linked a folder as a whole, unless it was in a list of shared folders. That code is still there, marked as `deprecated`, with its answer `take` for a folder and the lists `same` and `diff`. The answers `diff` and `take` for two files are not part of it and stay. `MOY_LIST=1` switches it on, and `tests/list.rs` tests it. It is removed in a later version, once files only has proven itself.
-
 ## 9. Technical
 
 - Rust, edition 2024, no third-party crates. The version is pinned in `rust-toolchain.toml`, for CI and the release too, and updated by hand.
@@ -382,7 +378,7 @@ One milestone per heading, one issue per row, in this order.
 
 | # | Task | Done when | How |
 |---|---|---|---|
-| 12 | Link only files, every folder is shared | New files in `~/.ammonite` stay out of the dotfiles folder, folder links of 0.1.0 are converted, the old way works with `MOY_LIST=1` | pull request |
+| 12 | Link only files, every folder is shared | New files in `~/.ammonite` stay out of the dotfiles folder, folder links of 0.1.0 are converted, the old way works with `MOY_LIST=1` until row 21 | pull request |
 | 13 | Make status and moving a folder in easier to read | Old folder links are one line, a folder is taken one level deep, `moy s` tells what is new, the first column fits | pull request |
 | 14 | Remove the private key check | A key is a file like any other, `.ssh` and `.gnupg` stay shared folders | pull request |
 | 15 | Add `.moyignore` and detach a single file | What a program keeps next to the configs is left alone, `moy d [name] [path]` works | pull request |
