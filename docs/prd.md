@@ -148,7 +148,7 @@ moy    attached   ~/.config/moy/moy.toml
 |---|---|
 | `attached` | the link is there |
 | `detached` | nothing is there, an identical file, or a folder above is still linked as a whole: attach needs no question |
-| `orphaned` | the link is there, but its file is gone from the dotfiles folder: attach needs no question |
+| `orphaned` | the link is there, but its file is gone from the dotfiles folder, or the whole folder has moved: attach needs no question |
 | `conflict` | something else is there, and the user has to decide |
 
 An arrow shows where a foreign link leads. Other reasons are in brackets.
@@ -156,6 +156,8 @@ An arrow shows where a foreign link leads. Other reasons are in brackets.
 Status compares contents to find what is identical.
 
 To find orphaned links, `moy` looks into the home folder and into each folder there that a package has too, not deeper and nowhere else. A link counts if it leads to `<folder>/<package>/<the same path>`, as `moy` and GNU Stow make it, and nothing is there any more. Any other link is left alone, and so is a link to a file that just cannot be read.
+
+After the dotfiles folder has moved, all links lead to `<old folder>/<package>/<the same path>`. Such a link is ours if the old folder is gone and this package still has the file.
 
 A folder that is still linked as a whole is one line:
 
@@ -402,12 +404,13 @@ One milestone per heading, one issue per row, in this order.
 | 23 | Write a copy to the disk before the original is removed | A power cut cannot lose a file | pull request |
 | 24 | Test random actions | After any of them, every file still exists somewhere | pull request |
 | 25 | Read `.moyignore` without git | `moy s` works on a computer without git, the answers are the ones of git | pull request |
+| 26 | Repair the links after the dotfiles folder has moved | `mv`, `moy c [path]` and `moy a` are enough | pull request |
 
 ### Later, if needed
 
 | Idea | Note |
 |---|---|
-| Switch to another folder with `moy c [path]` | Today: `moy d`, then `moy c [path]` |
+| Switch to another folder with `moy c [path]` | Today: `moy d`, then `moy c [path]`. A folder that was moved needs no `moy d` |
 | Binaries for Linux and Apple Silicon | Turn the CI and release jobs into a matrix |
 | Publish on crates.io | GitHub Releases is enough for now |
 | Support for files with secrets | Today: keep them out of the dotfiles folder. The README gives a tip for GitHub |

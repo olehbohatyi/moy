@@ -93,7 +93,8 @@ pub enum State {
     /// A folder above is linked as a whole, by moy 0.1.0 or GNU Stow. Attach
     /// makes it a normal folder with a link for each file.
     Folded(Link),
-    /// Our own link, but the file it leads to is gone from the dotfiles folder.
+    /// Our own link, but the file it leads to is gone from the dotfiles folder,
+    /// or the whole folder has moved.
     Orphaned(PathBuf),
     /// A link to somewhere else.
     Foreign(PathBuf),
@@ -286,25 +287,23 @@ impl Repo {
     /// Where the link `target` leads to, if moy or GNU Stow made it and the file
     /// is gone. A link by hand to another path of the dotfiles is not ours.
     fn orphan(&self, target: &Path, rel: &Path) -> Option<PathBuf> {
-        let to = fs::read_link(target).ok()?;
-        // The system may find something where the text of the link does not.
-        if target.exists() {
-            return None;
-        }
-        // Stow makes relative links.
-        let to = match to.is_absolute() {
-            true => clean(&to),
-            false => clean(&target.parent()?.canonicalize().ok()?.join(to)),
-        };
+        let to = dead_link(target)?;
         let mut parts = to.strip_prefix(&self.root).ok()?.components();
         let package = parts.next()?;
         if parts.as_path() != rel || package.as_os_str().to_string_lossy().starts_with('.') {
             return None;
         }
-        // Only if it is really gone, and not if it just cannot be read.
-        use std::io::ErrorKind::{NotADirectory, NotFound};
-        let gone = fs::symlink_metadata(&to).err()?;
-        matches!(gone.kind(), NotFound | NotADirectory).then_some(to)
+        is_gone(&to).then_some(to)
+    }
+
+    /// Where the link `target` leads to, if moy or GNU Stow made it for this
+    /// place of this package while the dotfiles folder was somewhere else. That
+    /// folder has to be gone: it may be the one of somebody else.
+    fn moved(&self, target: &Path, source: &Path) -> Option<PathBuf> {
+        let to = dead_link(target)?;
+        let ours = source.strip_prefix(&self.root).ok()?;
+        let old = to.ancestors().nth(ours.components().count())?;
+        (to.ends_with(ours) && is_gone(old)).then_some(to)
     }
 
     pub fn package(&self, ui: &Ui, name: &str) -> Result<Package, String> {
@@ -344,7 +343,10 @@ impl Repo {
             let folded = target.is_symlink()
                 && match target.canonicalize() {
                     Ok(real) => real == source,
-                    Err(_) => self.orphan(&target, &rel).is_some(),
+                    Err(_) => {
+                        self.orphan(&target, &rel).is_some()
+                            || self.moved(&target, &source).is_some()
+                    }
                 };
             folded.then_some(Link {
                 rel,
@@ -532,6 +534,11 @@ impl Repo {
             if let Some(source) = self.orphan(&link.target, &link.rel) {
                 return State::Orphaned(source);
             }
+            if disk::exists(&link.source)
+                && let Some(source) = self.moved(&link.target, &link.source)
+            {
+                return State::Orphaned(source);
+            }
             return match fs::read_link(&link.target) {
                 Ok(to) => State::Foreign(link.target.parent().unwrap_or(above).join(to)),
                 Err(e) => State::Blocked(reason(&e)),
@@ -551,6 +558,26 @@ impl Repo {
             State::File
         }
     }
+}
+
+/// The text of a link that leads nowhere, as a full path.
+fn dead_link(target: &Path) -> Option<PathBuf> {
+    let to = fs::read_link(target).ok()?;
+    // The system may find something where the text of the link does not.
+    if target.exists() {
+        return None;
+    }
+    // Stow makes relative links.
+    Some(match to.is_absolute() {
+        true => clean(&to),
+        false => clean(&target.parent()?.canonicalize().ok()?.join(to)),
+    })
+}
+
+/// Really gone, and not only impossible to read.
+fn is_gone(path: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    fs::symlink_metadata(path).is_err_and(|e| matches!(e.kind(), NotFound | NotADirectory))
 }
 
 /// `.a/b/c` gives `.a` and `.a/b`.
