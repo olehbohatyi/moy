@@ -3,66 +3,94 @@
 /// Lines around a change that are shown too.
 const AROUND: usize = 3;
 
-/// More work than this is not worth it: 2000 changed lines against 2000.
-const MOST: usize = 4_000_000;
+/// More changed lines than this are not compared: it takes too much time and
+/// memory, and nobody reads it.
+const MOST: usize = 2000;
 
 /// Every line of both texts: `-` only in the old one, `+` only in the new one,
 /// a space in both. A line keeps its line break, so a missing one counts.
-fn compare<'a>(old: &'a str, new: &'a str) -> Vec<(char, &'a str)> {
-    let mut a: Vec<&str> = old.split_inclusive('\n').collect();
-    let mut b: Vec<&str> = new.split_inclusive('\n').collect();
-    let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let (head, mut a) = (a.drain(..start).collect::<Vec<_>>(), a);
-    b.drain(..start);
-    let end = a.iter().rev().zip(b.iter().rev());
-    let end = end.take_while(|(x, y)| x == y).count();
-    let tail = a.split_off(a.len() - end);
-    b.truncate(b.len() - end);
-
-    let mut all: Vec<(char, &str)> = head.into_iter().map(|line| (' ', line)).collect();
-    let (mut i, mut j) = (0, 0);
-    // most[i][j]: how many lines a[i..] and b[j..] can have in common.
-    let wide = b.len() + 1;
-    if a.len().saturating_mul(b.len()) <= MOST {
-        let mut most = vec![0u32; (a.len() + 1) * wide];
-        for i in (0..a.len()).rev() {
-            for j in (0..b.len()).rev() {
-                most[i * wide + j] = if a[i] == b[j] {
-                    most[(i + 1) * wide + j + 1] + 1
-                } else {
-                    most[(i + 1) * wide + j].max(most[i * wide + j + 1])
-                };
+///
+/// None if too much has changed. This is the way of Eugene Myers: the work grows
+/// with the number of changes, and the lines in between cost almost nothing.
+fn compare<'a>(a: &[&'a str], b: &[&'a str]) -> Option<Vec<(char, &'a str)>> {
+    // A place is (x, y): x lines of a and y lines of b are done. All places with
+    // the same x - y are on one diagonal. far[d][k] is the largest x on the
+    // diagonal 2 * k - d that d changes can reach.
+    let mut far: Vec<Vec<usize>> = Vec::new();
+    // Where the change number d starts on this diagonal, and whether it adds.
+    let step = |before: &[usize], k: usize| {
+        let d = before.len();
+        match k == 0 || (k < d && before[k - 1] < before[k]) {
+            true => (before[k], true),
+            false => (before[k - 1], false),
+        }
+    };
+    let y_of = |x: usize, k: usize, d: usize| x + d - 2 * k;
+    let found = 'search: loop {
+        let d = far.len();
+        if d > MOST {
+            return None;
+        }
+        let mut now = Vec::with_capacity(d + 1);
+        for k in 0..=d {
+            let mut x = match far.last() {
+                None => 0,
+                Some(before) => {
+                    let (x, adds) = step(before, k);
+                    x + usize::from(!adds)
+                }
+            };
+            // Outside of the texts nothing is equal, so it goes no further.
+            let mut y = (x + d).wrapping_sub(2 * k);
+            while x < a.len() && y < b.len() && a[x] == b[y] {
+                (x, y) = (x + 1, y + 1);
+            }
+            now.push(x);
+            if x == a.len() && y == b.len() {
+                far.push(now);
+                break 'search k;
             }
         }
-        while i < a.len() && j < b.len() {
-            if a[i] == b[j] {
-                all.push((' ', a[i]));
-                (i, j) = (i + 1, j + 1);
-            } else if most[(i + 1) * wide + j] >= most[i * wide + j + 1] {
-                all.push(('-', a[i]));
-                i += 1;
-            } else {
-                all.push(('+', b[j]));
-                j += 1;
-            }
+        far.push(now);
+    };
+    // And the same way back.
+    let mut all = Vec::new();
+    let (mut k, mut x) = (found, a.len());
+    for d in (0..far.len()).rev() {
+        let (from, adds) = match d {
+            0 => (0, true),
+            _ => step(&far[d - 1], k),
+        };
+        let start = from + usize::from(!adds);
+        all.extend(a[start..x].iter().rev().map(|line| (' ', *line)));
+        if d > 0 {
+            all.push(match adds {
+                true => ('+', b[y_of(start, k, d) - 1]),
+                false => ('-', a[from]),
+            });
+            k -= usize::from(!adds);
         }
+        x = from;
     }
-    all.extend(a[i..].iter().map(|line| ('-', *line)));
-    all.extend(b[j..].iter().map(|line| ('+', *line)));
-    all.extend(tail.into_iter().map(|line| (' ', line)));
-    all
+    all.reverse();
+    Some(all)
 }
 
 /// What to show: the changes with some lines around them. Each part starts with
 /// its line number in the new text.
 pub fn lines(old: &str, new: &str) -> Vec<String> {
-    let all = compare(old, new);
+    let [a, b] = [old, new].map(|text| text.split_inclusive('\n').collect::<Vec<_>>());
+    let mut out = Vec::new();
+    let all = compare(&a, &b).unwrap_or_else(|| {
+        out.push("too many changes to compare, this is all of both".into());
+        let old = a.iter().map(|line| ('-', *line));
+        old.chain(b.iter().map(|line| ('+', *line))).collect()
+    });
     let mut near = vec![false; all.len()];
     for (at, _) in all.iter().enumerate().filter(|(_, (sign, _))| *sign != ' ') {
         let end = (at + AROUND + 1).min(all.len());
         near[at.saturating_sub(AROUND)..end].fill(true);
     }
-    let mut out = Vec::new();
     let mut number = 1;
     for (at, (sign, line)) in all.iter().enumerate() {
         if near[at] {
@@ -121,17 +149,40 @@ mod tests {
         };
         for _ in 0..2000 {
             let (old, new) = (text(), text());
-            let all = compare(&old, &new);
+            let a: Vec<&str> = old.split_inclusive('\n').collect();
+            let b: Vec<&str> = new.split_inclusive('\n').collect();
+            let all = compare(&a, &b).unwrap();
             let without = |no| -> String {
                 let rest = all.iter().filter(|(sign, _)| *sign != no);
                 rest.map(|(_, line)| *line).collect()
             };
             assert_eq!((without('+'), without('-')), (old.clone(), new.clone()));
-            let a: Vec<&str> = old.split_inclusive('\n').collect();
-            let b: Vec<&str> = new.split_inclusive('\n').collect();
             let both = all.iter().filter(|(sign, _)| *sign == ' ').count();
             assert_eq!(both, common(&a, &b), "{old:?} {new:?}");
         }
+    }
+
+    #[test]
+    fn two_changes_far_apart_are_two_changes() {
+        let old: String = (0..50_000).map(|n| format!("{n}\n")).collect();
+        let new = old
+            .replacen("0\n", "first\n", 1)
+            .replace("49999\n", "last\n");
+        let expected = [
+            "line 1",
+            "-0",
+            "+first",
+            " 1",
+            " 2",
+            " 3",
+            "line 49997",
+            " 49996",
+            " 49997",
+            " 49998",
+            "-49999",
+            "+last",
+        ];
+        assert_eq!(lines(&old, &new), expected);
     }
 
     #[test]
@@ -140,7 +191,7 @@ mod tests {
             |word: &str| -> String { (0..100_000).map(|n| format!("{word}{n}\n")).collect() };
         let (old, new) = (text("a"), text("b"));
         let start = std::time::Instant::now();
-        assert_eq!(lines(&old, &new).len(), 200_001);
+        assert_eq!(lines(&old, &new).len(), 200_002);
         assert!(start.elapsed().as_secs() < 5);
     }
 }
