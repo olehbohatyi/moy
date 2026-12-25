@@ -134,6 +134,7 @@ fn parts(line: &str, other: Option<&str>) -> [String; 3] {
     let (ours, other) = (text(line), text(other.unwrap_or_default()));
     let same = ours.iter().zip(&other).take_while(|(x, y)| x == y);
     let mut start = same.count();
+    let differs = start;
     let rest = ours[start..].iter().rev().zip(other[start..].iter().rev());
     let tail = rest.take_while(|(x, y)| x == y).count();
     let mut end = ours.len() - tail;
@@ -154,12 +155,12 @@ fn parts(line: &str, other: Option<&str>) -> [String; 3] {
         }
     }
     // Of a long line only what is around the change.
-    let first = match ours.len() > WIDE && start < ours.len() {
-        true => start.saturating_sub(WIDE / 4).min(ours.len() - WIDE),
+    let first = match ours.len() > WIDE {
+        true => differs.saturating_sub(WIDE / 4).min(ours.len() - WIDE),
         false => 0,
     };
     let last = ours.len().min(first + WIDE);
-    let (start, end) = (start.min(last), end.min(last));
+    let (start, end) = (start.clamp(first, last), end.clamp(first, last));
     let part = |from: usize, to: usize| ours[from..to].iter().collect::<String>();
     let mut parts = [part(first, start), part(start, end), part(end, last)];
     if first > 0 {
@@ -224,6 +225,37 @@ mod tests {
         let (some, all) = lines(&text("a"), &text("b")).unwrap();
         assert_eq!((some.len(), all), (10, 16));
         assert_eq!((some[7].sign, some[8].sign, some[9].number), ('-', '+', 2));
+    }
+
+    #[test]
+    fn the_change_in_a_long_line_is_always_shown() {
+        let far = |parts: [String; 3]| parts.concat();
+        let (word, path) = ("a".repeat(150), "/some/bin:".repeat(10));
+        for (old, new) in [
+            (
+                format!("{path}$PATH\n"),
+                format!("{path}{}$PATH\n", "/other:".repeat(60)),
+            ),
+            (format!("{word}x{word}\n"), format!("{word}y{word}\n")),
+            (format!("{path}\n"), format!("{path}more\n")),
+        ] {
+            let (ours, news) = (parts(&old, Some(&new)), parts(&new, Some(&old)));
+            assert_ne!(far(ours), far(news), "{old}{new}");
+        }
+        // Any change at any place, in words and between them.
+        for length in [79, 80, 81, 200] {
+            for at in 0..length {
+                for all in ["a", ".", "a."] {
+                    let old: String = all.chars().cycle().take(length).collect();
+                    let new = format!("{}#{}\n", &old[..at], &old[at + 1..]);
+                    let ours = far(parts(&new, Some(&(old + "\n"))));
+                    assert!(
+                        ours.contains('#') && ours.len() <= WIDE + 6,
+                        "{length} {at} {ours}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
