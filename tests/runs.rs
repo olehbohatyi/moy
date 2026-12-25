@@ -823,6 +823,11 @@ fn takes_several_files() {
     let ran = home.answer("a abc ~/.a ~/.b", "s\ns\n");
     assert_eq!(ran.out.matches("config ~/.dotfiles?").count(), 1);
     assert_eq!(ran.code, 1);
+    // Also if it cannot be done.
+    fs::set_permissions(home.at(".dotfiles"), fs::Permissions::from_mode(0o500)).unwrap();
+    let ran = home.answer("a abc ~/.a ~/.b", "o\no\n");
+    fs::set_permissions(home.at(".dotfiles"), fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(ran.out.matches("config ~/.dotfiles?").count(), 1);
     // A path that is wrong in itself does not hide the question.
     let ran = home.answer("a abc /etc/hosts ~/.a", "o\n");
     assert_eq!(ran.code, 1);
@@ -1925,6 +1930,23 @@ fn what_was_attached_stays_attached_after_a_move() {
 }
 
 #[test]
+fn a_moved_folder_link_keeps_its_ignored_files() {
+    for rules in ["cache\n", "*\n"] {
+        let home = Home::with(&[("old/.old/x", "x"), ("old/.old/cache", "c")]);
+        ignore(&home, "old/.old", rules);
+        symlink(home.at(".dotfiles/old/.old"), home.at(".old")).unwrap();
+        moved(&home);
+        let ran = home.all("");
+        assert_eq!(ran.code, 0, "{}", ran.out);
+        assert!(!home.is_link(".old"), "{}", ran.out);
+        assert_eq!(home.read(".old/x"), "x");
+        assert_eq!(home.read(".old/cache"), "c");
+        assert!(!home.exists(".old/.moyignore"));
+        assert!(!home.moy("a").out.contains("attach all"));
+    }
+}
+
+#[test]
 fn a_disk_that_is_not_there_is_not_gone() {
     let home = Home::with(&[("zsh/.zshrc", "z")]);
     let away = "/Volumes/moy-test-no-such-disk/dots/zsh/.zshrc";
@@ -2478,6 +2500,36 @@ fn detach_does_not_hide_a_link_in_the_package() {
     let ran = home.moy("d zsh");
     has(&ran, "~/.dotfiles/zsh/.zshrc is a link");
     assert_eq!(ran.code, 2);
+    let ran = home.answer("d", "okay\n");
+    has(&ran, "cannot detach zsh ~/.dotfiles/zsh/.zshrc is a link");
+    has(&ran, "detach all but moy?");
+    assert_eq!(ran.code, 2);
+    assert!(home.is_link(".config/moy/moy.toml"));
+    // By name moy goes in any case, and says so.
+    symlink("/etc/hosts", home.at(".dotfiles/moy/.other")).unwrap();
+    let ran = home.moy("d moy");
+    has(&ran, "moy will start anew");
+    assert_eq!(ran.code, 2);
+}
+
+#[test]
+fn a_failed_first_run_is_an_error() {
+    let home = Home::fresh(&[]);
+    fs::create_dir_all(home.at(".config/moy")).unwrap();
+    let set = |mode| {
+        let folder = home.at(".config/moy");
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set(0o500);
+    // Root ignores rights, then there is nothing to test.
+    if fs::write(home.at(".config/moy/try"), "").is_ok() {
+        return;
+    }
+    let ran = home.answer("", "o\nu\n");
+    set(0o755);
+    has(&ran, "could not attach ~/.config/moy/moy.toml");
+    has(&ran, "folder: not set yet moy a [name] attach");
+    assert_eq!(ran.code, 1);
 }
 
 #[test]

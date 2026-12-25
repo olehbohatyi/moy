@@ -30,11 +30,10 @@ struct Run<'a> {
 
 /// Alone, `moy` also offers ~/.dotfiles on the first run. `--help` never asks.
 pub fn help(ui: &Ui, offers: bool) -> Result<Outcome, String> {
-    let repo = match Repo::configured(ui) {
+    let (repo, outcome) = match Repo::configured(ui) {
         None if offers => offer(ui)?,
-        found => found,
+        found => (found, Outcome::Good),
     };
-    let left = repo.is_none() && offers && can_offer(ui);
     let folder = repo.map_or("not set yet".into(), |repo| ui.show(&repo.root));
     ui.say(&format!(
         "stable: moy @ {}\n\
@@ -49,7 +48,7 @@ pub fn help(ui: &Ui, offers: bool) -> Result<Outcome, String> {
         env!("CARGO_PKG_VERSION"),
         folder
     ));
-    Ok(if left { Outcome::Left } else { Outcome::Good })
+    Ok(outcome)
 }
 
 // ------------------------------------------------------------------- config
@@ -62,26 +61,25 @@ fn open(ui: &Ui) -> Result<Repo, String> {
     if !ui.home.join(USUAL).is_dir() {
         return Err(format!("{}\n{}", text::NO_USUAL, text::START));
     }
-    offer(ui)?.ok_or(format!("{}\n{}", text::NO_CONFIG, text::START))
+    // The hint also tells `each` that there is no use in the next path.
+    let (repo, _) = offer(ui).map_err(|why| format!("{why}\n{}", text::START))?;
+    repo.ok_or(format!("{}\n{}", text::NO_CONFIG, text::START))
 }
 
-fn can_offer(ui: &Ui) -> bool {
-    ui.can_ask() && ui.home.join(USUAL).is_dir()
-}
-
-/// Ask to use ~/.dotfiles. None if it is not there, or not wanted.
-fn offer(ui: &Ui) -> Result<Option<Repo>, String> {
-    if !can_offer(ui) {
-        return Ok(None);
+/// Ask to use ~/.dotfiles. No folder if it is not there, or not wanted.
+fn offer(ui: &Ui) -> Result<(Option<Repo>, Outcome), String> {
+    let usual = ui.home.join(USUAL);
+    if !usual.is_dir() || !ui.can_ask() {
+        return Ok((None, Outcome::Good));
     }
     ui.say(text::CONFIG_USUAL);
     if ui.ask(&["okay", "skip"], "skip") == "skip" {
-        return Ok(None);
+        return Ok((None, Outcome::Left));
     }
-    configure(ui, Repo::choose(ui, &ui.home.join(USUAL))?)?;
+    let outcome = configure(ui, Repo::choose(ui, &usual)?)?;
     ui.say("");
-    // Still none if another moy.toml is in the way and stays.
-    Ok(Repo::configured(ui))
+    // Still no folder if another moy.toml is in the way and stays.
+    Ok((Repo::configured(ui), outcome))
 }
 
 /// Without a config there is nothing to detach, so nothing is offered either.
@@ -541,13 +539,13 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
     let mut run = Run::new(ui, repo, &packages);
     let mut open: Vec<(&Package, &Link)> = Vec::new();
     let mut shown = Vec::new();
-    let mut unread = false;
+    let mut bad = false;
     for package in &packages {
-        // moy does not know its links, so they stay. And so does moy, which is
-        // last: it is needed to detach them later.
-        if let Some(why) = package.bad.as_ref().filter(|_| package.unread) {
+        // moy does not know all of its links, so some may stay. And so does moy,
+        // which is last: it is needed to detach them later.
+        if let Some(why) = &package.bad {
             ui.say(&format!("cannot detach {}\n{why}", plain(&package.name)));
-            unread = true;
+            bad = true;
         }
         for link in &package.links {
             let state = run.repo.state(ui, link);
@@ -556,7 +554,7 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
                 // One dead folder link may be in the way of two packages.
                 State::Orphaned(_) if open.iter().any(|(_, l)| l.target == link.target) => continue,
                 _ if is_left(link, &state) || is_identical(link, &state) => continue,
-                _ if unread && package.name == "moy" => {}
+                _ if bad && package.name == "moy" => {}
                 State::Attached { own: true } | State::Orphaned(_) | State::Moved(_) => {
                     open.push((package, link))
                 }
@@ -574,9 +572,9 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
         }
     }
     // Conflicts are not ours, so they do not count here.
-    run.worst = if unread { Outcome::Left } else { Outcome::Good };
+    run.worst = if bad { Outcome::Left } else { Outcome::Good };
     if !ui.dry {
-        let lines: &[_] = match unread {
+        let lines: &[_] = match bad {
             true => &[text::DETACH_REST, text::FILES_SAFE],
             false => &[text::DETACH_ALL, text::FILES_SAFE, text::START_ANEW],
         };
@@ -603,7 +601,6 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
     if let Some(why) = &package.bad {
         // There may be a link in the place of a file that was attached.
         ui.say(why);
-        run.note(Outcome::Left);
     } else if run.all_left(&package) {
         ui.say(text::NO_ATTACHED);
     }
@@ -616,6 +613,9 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
         ui.say(&format!("\n{}", text::NO_CHANGE));
     } else if name == "moy" && run.worst == Outcome::Good {
         ui.say(text::START_ANEW);
+    }
+    if package.bad.is_some() {
+        run.note(Outcome::Left);
     }
     Ok(run.worst)
 }
@@ -940,9 +940,12 @@ impl<'a> Run<'a> {
     /// Turn the link of a whole folder into a folder with a link for each file.
     fn unfold(&self, package: &str, folder: &Link) -> Result<(), String> {
         let all = self.repo.package(self.ui, package)?.links;
+        // After the dotfiles folder has moved, all that was attached stays so.
+        let moved = self.repo.moved(&folder.target, &folder.source).is_some();
+        let is_rules = |l: &Link| l.rel.file_name().is_some_and(rule::is_rules);
         let links: Vec<(PathBuf, PathBuf)> = all
             .into_iter()
-            .filter(|l| !l.ignored)
+            .filter(|l| !l.ignored || (moved && !is_rules(l)))
             .filter_map(|l| Some((l.rel.strip_prefix(&folder.rel).ok()?.into(), l.source)))
             .collect();
         disk::unfold(&folder.target, &links)

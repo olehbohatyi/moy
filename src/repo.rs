@@ -64,8 +64,6 @@ pub struct Package {
     /// Why the package cannot be attached: there is a link in it, or a folder
     /// that cannot be read.
     pub bad: Option<String>,
-    /// It cannot be read, so its links are not known.
-    pub unread: bool,
     pub rules: Rules,
 }
 
@@ -75,7 +73,6 @@ impl Package {
             name: name.into(),
             links: Vec::new(),
             bad: None,
-            unread: false,
             rules: Rules::default(),
         }
     }
@@ -190,7 +187,6 @@ impl Repo {
                 // One bad package does not stop the others.
                 all.push(self.package(ui, name).unwrap_or_else(|why| Package {
                     bad: Some(why),
-                    unread: true,
                     ..Package::empty(name)
                 }));
             }
@@ -234,7 +230,7 @@ impl Repo {
         let all = std::mem::take(&mut package.links).into_iter();
         let (unwanted, wanted): (Vec<_>, Vec<_>) = all.partition(|l| skip || l.ignored);
         package.links = wanted;
-        for link in unwanted {
+        for mut link in unwanted {
             let mut gone = match self.state(ui, &link) {
                 State::Orphaned(_) => link,
                 // Attached before the dotfiles folder has moved: stays attached.
@@ -243,7 +239,11 @@ impl Repo {
                     continue;
                 }
                 State::Folded(folder) if self.moved(&folder.target, &folder.source).is_some() => {
-                    package.add(link);
+                    // Rules never get a link.
+                    if !link.rel.file_name().is_some_and(rule::is_rules) {
+                        link.ignored = false;
+                        package.add(link);
+                    }
                     continue;
                 }
                 State::Folded(folder) if !folder.target.exists() => folder,
@@ -320,7 +320,7 @@ impl Repo {
     /// Where the link `target` leads to, if moy or GNU Stow made it for this
     /// place of this package while the dotfiles folder was somewhere else. That
     /// folder has to be gone: it may be the one of somebody else.
-    fn moved(&self, target: &Path, source: &Path) -> Option<PathBuf> {
+    pub fn moved(&self, target: &Path, source: &Path) -> Option<PathBuf> {
         let to = dead_link(target)?;
         let ours = source.strip_prefix(&self.root).ok()?;
         let old = to.ancestors().nth(ours.components().count())?;

@@ -243,7 +243,7 @@ moy will start anew
 - The files stay in the dotfiles folder. Unless `undo` brings back a backup, a program has no config until the next attach.
 - If a backup exists, `moy` asks `diff`, `undo` or `skip`. `undo` brings back the newest one. After `take` that is the old version of the package. `moy` does not remember where a backup is from, but `diff` shows how it differs from the package: `dots` and `back`. This also works later, when the link is already gone.
 - `moy` itself goes last. The next run is a first run.
-- If a package cannot be read, its links are not known and stay. `moy` stays too, and asks `detach all but moy?`. Run `moy d` again when the package can be read.
+- If a package cannot be read or has a link in it, `moy` does not know all of its links, and some may stay. `moy` stays too, and asks `detach all but moy?`. Run `moy d` again when the package is in order.
 
 ### 8.5 Dry run
 
@@ -333,6 +333,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 ## 10. Known limits
 
 - If a whole folder or package is deleted while attached, and no other package has that folder, its orphaned links are not found. `moy d [name]` before deleting avoids that.
+- Links into a disk in `/Volumes` stay a conflict after the disk was removed or renamed.
 - A link to a file that was deleted before the dotfiles folder has moved is not found any more.
 - A new file next to a config is not in the dotfiles folder until `moy a [name] [path]`.
 - A program that saves by replacing a file replaces the link too. Status then shows a conflict. If it happens to `moy.toml`, `moy` starts anew; `take` puts the edited file into the package.
