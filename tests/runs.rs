@@ -818,6 +818,97 @@ fn an_old_folder_link_opens_without_what_is_ignored() {
     assert_eq!(home.read(".dotfiles/amm/.ammonite/history"), "h");
 }
 
+// ------------------------------------------------------ names on the screen
+
+/// No code reaches the terminal, and no name makes a line of its own.
+fn safe(ran: &Ran) {
+    let bad = |c: char| (c.is_control() && c != '\n') || matches!(c, '\u{202e}' | '\u{200f}');
+    assert!(!ran.out.contains(bad), "{:?}", ran.out);
+    assert!(
+        !ran.out.lines().any(|l| l.starts_with("fake")),
+        "{}",
+        ran.out
+    );
+}
+
+#[test]
+fn a_name_cannot_change_the_output() {
+    // An escape code, a line break, a code of one character, right to left.
+    let names = [
+        "a\u{1b}[2k",
+        "b\nfake",
+        "c\u{9b}2k\r",
+        "d\u{202e}x",
+        "e\u{200f}x",
+    ];
+    for name in names {
+        let shown = name.escape_default().to_string();
+        let file = format!(".{name}");
+        let home = Home::with(&[(&format!("{name}/{file}"), "one")]);
+        let check = |ran: Ran| {
+            safe(&ran);
+            has(&ran, &shown);
+        };
+        check(home.moy("s"));
+        check(home.moy("a --dry-run"));
+        // In the way: a link to a place with such a name, then a folder.
+        symlink(home.at(&format!("far{name}")), home.at(&file)).unwrap();
+        check(home.moy("s"));
+        check(home.all("skip\n"));
+        fs::remove_file(home.at(&file)).unwrap();
+        home.write(&format!("{file}/{name}"), "two");
+        check(home.all("skip\n"));
+        fs::remove_dir_all(home.at(&file)).unwrap();
+        check(home.all(""));
+        assert!(home.is_link(&file));
+        // A link in the package.
+        symlink("x", home.at(&format!(".dotfiles/{name}/.{name}2"))).unwrap();
+        check(home.moy("s"));
+        // A folder to take.
+        home.write(&format!(".far/{name}"), "x");
+        check(home.answer("a far ~/.far", "skip\n"));
+        check(home.answer("a far ~/.far", "okay\n"));
+        check(home.answer("d", "okay\n"));
+    }
+}
+
+#[test]
+fn an_argument_cannot_change_the_output() {
+    let home = Home::with(&[("abc/.abc", "one")]);
+    let code = "x\u{1b}[2k";
+    for args in [
+        code.to_string(),
+        format!("--{code}"),
+        format!("s {code}"),
+        format!("a {code}"),
+        format!("a .{code}"),
+        format!("a abc ~/{code}"),
+        format!("a abc /{code}"),
+        format!("d {code}"),
+        format!("d abc ~/{code}"),
+    ] {
+        let ran = home.moy(&args);
+        assert_eq!(ran.code, 1, "{args:?}");
+        safe(&ran);
+        has(&ran, "x\\u{1b}[2k");
+    }
+}
+
+#[test]
+fn usual_names_look_as_they_are() {
+    // The last one has a joiner between two characters.
+    let names = [
+        ".\u{457}\u{436}\u{430}\u{43a}",
+        ".\u{1f980}",
+        ".a b\\n",
+        ".\u{1f469}\u{200d}\u{1f4bb}",
+    ];
+    for name in names {
+        let home = Home::with(&[(&format!("abc/{name}"), "one")]);
+        has(&home.moy("s"), &format!("abc detached ~/{name}"));
+    }
+}
+
 // ---------------------------------------------------- upper and lower case
 
 /// macOS usually finds a file in any case. Then this is a home folder with

@@ -30,7 +30,7 @@ Git commands, templates, encryption, profiles, installing programs, Windows. Lin
 
 ## 5. Language
 
-All output is in small letters, except names of the user's files. Paths in the home folder start with `~`, in error messages too.
+All output is in small letters, except names of the user's files. Paths in the home folder start with `~`, in error messages too. Control characters, line breaks, and characters that turn the direction of the text are written out in names, like `\u{1b}` and `\n`, so that a name cannot change the output.
 
 | Where | Length | Words |
 |---|---|---|

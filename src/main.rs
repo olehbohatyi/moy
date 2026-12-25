@@ -44,7 +44,10 @@ fn run(args: Vec<OsString>) -> Result<Outcome, String> {
         match arg.to_str() {
             Some("--dry-run") => dry = true,
             Some(s) if s.starts_with('-') => {
-                return Err(format!("unknown option {s}, run moy for help"));
+                return Err(format!(
+                    "unknown option {}, run moy for help",
+                    term::plain(s)
+                ));
             }
             _ => words.push(arg),
         }
@@ -88,6 +91,9 @@ fn run(args: Vec<OsString>) -> Result<Outcome, String> {
         ("d" | "detach", None, _) => cmds::detach_all(&ui),
         ("s" | "status", name, None) => cmds::status(&ui, name.as_deref()),
         ("s" | "status", _, _) => too_many(),
-        _ => Err(format!("unknown command {command}, run moy for help")),
+        _ => Err(format!(
+            "unknown command {}, run moy for help",
+            term::plain(&command)
+        )),
     }
 }
