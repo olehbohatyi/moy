@@ -867,12 +867,31 @@ fn a_shared_folder_is_known_in_any_case() {
     assert_eq!(ran.code, 1);
     has(&ran, "~/.config is shared by many programs");
 
+    // Not with `home.moy`: these messages have names in capital letters.
+    let refused = |package: &str, path: &str| {
+        let ran = Command::new(env!("CARGO_BIN_EXE_moy"))
+            .args(["a", package, path])
+            .env("HOME", home.at(""))
+            .env_remove("MOY_LIST")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&ran.stdout) + String::from_utf8_lossy(&ran.stderr);
+        assert!(
+            text.contains("is shared by many programs"),
+            "{path}: {text}"
+        );
+        assert_eq!(ran.status.code(), Some(1), "{path}: {text}");
+    };
     // Only the package has it, like on a new computer.
     home.write(".dotfiles/ssh/.ssh/config", "x");
-    let ran = home.moy("a ssh ~/.SSH");
-    assert_eq!(ran.code, 1, "{}", ran.out);
-    has(&ran, "~/.ssh is shared by many programs");
+    refused("ssh", &home.at(".SSH").display().to_string());
     assert!(!home.exists(".ssh"));
+    // The disk itself has it in an unusual case.
+    home.write(".GNUPG/a", "x");
+    refused("abc", &home.at(".gnupg").display().to_string());
+    refused("abc", &home.at(".GNUPG").display().to_string());
+    assert!(!home.is_link(".GNUPG/a"));
 }
 
 #[test]

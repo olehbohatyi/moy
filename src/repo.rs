@@ -44,8 +44,11 @@ const SHARED: &[&str] = &[
 pub const OWN: &str = ".config/moy";
 pub const TOML: &str = "moy.toml";
 
+/// In any case: macOS takes `.SSH` and `.ssh` for the same folder.
 pub fn is_shared(rel: &Path) -> bool {
-    SHARED.iter().any(|s| Path::new(s) == rel)
+    SHARED
+        .iter()
+        .any(|s| rel.as_os_str().eq_ignore_ascii_case(s))
 }
 
 /// The part of `rel` that gets the link: `.config/nvim/init.lua` is reached
