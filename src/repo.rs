@@ -63,8 +63,6 @@ pub struct Package {
     /// Why the package cannot be attached: there is a link in it, or a folder
     /// that cannot be read.
     pub bad: Option<String>,
-    /// It cannot be read, so its links are not known.
-    pub unread: bool,
     pub rules: Rules,
 }
 
@@ -74,7 +72,6 @@ impl Package {
             name: name.into(),
             links: Vec::new(),
             bad: None,
-            unread: false,
             rules: Rules::default(),
         }
     }
@@ -189,7 +186,6 @@ impl Repo {
                 // One bad package does not stop the others.
                 all.push(self.package(ui, name).unwrap_or_else(|why| Package {
                     bad: Some(why),
-                    unread: true,
                     ..Package::empty(name)
                 }));
             }

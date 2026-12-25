@@ -234,7 +234,7 @@ moy will start anew
 - The files stay in the dotfiles folder. Unless `undo` brings back a backup, a program has no config until the next attach.
 - If a backup exists, `moy` asks `undo` or `skip`. `undo` brings back the newest one. This also works later, when the link is already gone.
 - `moy` itself goes last. The next run is a first run.
-- If a package cannot be read, its links are not known and stay. `moy` stays too, and asks `detach all but moy?`. Run `moy d` again when the package can be read.
+- If a package cannot be read or has a link in it, `moy` does not know all of its links, and some may stay. `moy` stays too, and asks `detach all but moy?`. Run `moy d` again when the package is in order.
 
 ### 8.5 Dry run
 
