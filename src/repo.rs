@@ -429,15 +429,15 @@ impl Repo {
         all
     }
 
-    /// Folders around these links that have something new, with the number of
-    /// files and of folders directly in them. Only for a notice, so what
+    /// Folders around these links that have something new, with the names of
+    /// the files and then of the folders directly in them. Only for a notice, so what
     /// cannot be read or asked is left out.
     pub fn news(
         &self,
         ui: &Ui,
         packages: &[Package],
         links: &[&Link],
-    ) -> Vec<(PathBuf, usize, usize)> {
+    ) -> Vec<(PathBuf, Vec<String>)> {
         let in_package = |rel: &Path| {
             let mut all = packages.iter();
             all.any(|p| disk::exists(&self.root.join(&p.name).join(rel)))
@@ -455,7 +455,7 @@ impl Repo {
                     .filter(|p| self.root.join(&p.name).join(&folder).is_dir())
                     .collect();
                 let ignored = |rel: &Path| owners.iter().any(|p| p.rules.ignored(rel));
-                let (mut files, mut dirs) = (0, 0);
+                let (mut files, mut dirs) = (Vec::new(), Vec::new());
                 for (name, path) in disk::entries(&ui.home.join(&folder)).unwrap_or_default() {
                     let rel = folder.join(&name);
                     let Ok(meta) = fs::symlink_metadata(&path) else {
@@ -478,13 +478,16 @@ impl Repo {
                             let good = |rel: &Path| good(rel) && !ignored(rel);
                             let mut first = Vec::new();
                             disk::files_below(&ui.home, &rel, &good, 1, &mut first);
-                            dirs += first.len();
+                            if !first.is_empty() {
+                                dirs.push(format!("{}/", name.to_string_lossy()));
+                            }
                         }
                     } else if meta.is_file() && good(&rel) && !ignored(&rel) {
-                        files += 1;
+                        files.push(name.to_string_lossy().into_owned());
                     }
                 }
-                (files + dirs > 0).then_some((folder, files, dirs))
+                files.append(&mut dirs);
+                (!files.is_empty()).then_some((folder, files))
             })
             .collect()
     }

@@ -6,7 +6,7 @@ use crate::diff;
 use crate::disk::{self, Undo};
 use crate::repo::{self, Link, Package, Repo, State};
 use crate::rule;
-use crate::term::{Ui, plain, reason};
+use crate::term::{self, Ui, plain, reason};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 const LISTED: usize = 20;
 
 const HINT: &str = "run moy c in your dotfiles folder, or moy c [path]";
+/// How many new files and folders of one folder `moy s` names.
+const NAMED: usize = 3;
+
 const NO_CONFIG: &str = "moy has no config yet";
 const USUAL: &str = ".dotfiles";
 const NO_CHANGE: &str = "\nnothing changed yet";
@@ -60,7 +63,9 @@ fn open(ui: &Ui) -> Result<Repo, String> {
     if !ui.home.join(USUAL).is_dir() {
         return Err(format!("there is no ~/.dotfiles\n{HINT}"));
     }
-    offer(ui)?.0.ok_or(format!("{NO_CONFIG}\n{HINT}"))
+    // The hint also tells `each` that there is no use in the next path.
+    let (repo, _) = offer(ui).map_err(|why| format!("{why}\n{HINT}"))?;
+    repo.ok_or(format!("{NO_CONFIG}\n{HINT}"))
 }
 
 /// Ask to use ~/.dotfiles. No folder if it is not there, or not wanted.
@@ -213,14 +218,13 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
     let rows = shown.iter().flat_map(|(_, rows, _)| rows);
     let links = rows.map(|(link, _)| *link);
     let links: Vec<&Link> = links.filter(|l| disk::exists(&l.source)).collect();
-    for (i, (folder, files, folders)) in
-        run.repo.news(ui, &packages, &links).into_iter().enumerate()
-    {
-        let what = match (files, folders) {
-            (n, 0) => count(n, "file"),
-            (0, n) => count(n, "folder"),
-            (f, d) => format!("{}, {}", count(f, "file"), count(d, "folder")),
-        };
+    let news = run.repo.news(ui, &packages, &links);
+    for (i, (folder, names)) in news.into_iter().enumerate() {
+        let few: Vec<String> = names.iter().take(NAMED).map(|n| plain(n)).collect();
+        let mut what = few.join(", ");
+        if names.len() > NAMED {
+            what += &format!(", {} more", names.len() - NAMED);
+        }
         let space = if i == 0 { "\n" } else { "" };
         let folder = ui.show(&ui.home.join(folder));
         ui.say(&format!("{space}found new in {folder}: {what}"));
@@ -348,7 +352,38 @@ pub fn attach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
     Ok(run.worst)
 }
 
-/// `moy a [name] [path]`
+/// `moy a [name] [path]` or `moy d [name] [path]` for every path: the shell
+/// makes many of `~/.config/nvim/*.lua`. A path that fails does not stop the
+/// others.
+pub fn each(
+    ui: &Ui,
+    name: &str,
+    paths: &[PathBuf],
+    work: fn(&Ui, &str, &Path) -> Result<Outcome, String>,
+) -> Result<Outcome, String> {
+    let mut worst = Outcome::Good;
+    let mut done = false;
+    for path in paths {
+        match work(ui, name, path) {
+            Ok(outcome) => {
+                worst = worst.max(outcome);
+                done = true;
+            }
+            // Without a config each path would ask again, or fail the same way.
+            Err(why) if paths.len() == 1 || why.ends_with(HINT) => return Err(why),
+            Err(why) => {
+                term::err(&why);
+                worst = Outcome::Failed;
+            }
+        }
+    }
+    if ui.dry && done {
+        ui.say(NO_CHANGE);
+    }
+    Ok(worst)
+}
+
+/// One path of `moy a [name] [path]`.
 pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     if !is_name(name) {
         return Err(format!("{name:?} cannot be a package name"));
@@ -417,9 +452,6 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     } else {
         run.take(name, &link);
     }
-    if ui.dry {
-        ui.say(NO_CHANGE);
-    }
     Ok(run.worst)
 }
 
@@ -485,7 +517,6 @@ fn take_folder(
     }
     if ui.dry {
         run.describe(&news).iter().for_each(|line| run.detail(line));
-        ui.say(NO_CHANGE);
     }
     Ok(run.worst)
 }
@@ -593,7 +624,7 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
     Ok(run.worst)
 }
 
-/// `moy d [name] [file]`
+/// One path of `moy d [name] [path]`.
 pub fn detach_file(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     let repo = configured(ui)?;
     let name = &*repo.real_name(name);
@@ -622,9 +653,7 @@ pub fn detach_file(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> 
     let mut run = Run::new(ui, repo, std::slice::from_ref(&package));
     run.detach_link(name, &link);
     let own = name == "moy" && Path::new(repo::OWN).join(repo::TOML).starts_with(rel);
-    if ui.dry {
-        ui.say(NO_CHANGE);
-    } else if own && run.worst == Outcome::Good {
+    if !ui.dry && own && run.worst == Outcome::Good {
         ui.say("moy will start anew");
     }
     Ok(run.worst)
@@ -958,7 +987,9 @@ impl<'a> Run<'a> {
         }
         let answer = loop {
             match ui.ask(words, "skip") {
-                "diff" => self.show_diff(link),
+                "diff" => {
+                    self.show_diff([('-', "dots", &link.source), ('+', "home", &link.target)])
+                }
                 answer => break answer,
             }
         };
@@ -999,10 +1030,9 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// `-` is the file in the package, `+` the one in the system.
-    fn show_diff(&self, link: &Link) {
+    /// `-` is the file in the package, `+` the other one.
+    fn show_diff(&self, names: [(char, &str, &Path); 2]) {
         let ui = self.ui;
-        let names = [('-', "dots", &link.source), ('+', "home", &link.target)];
         let texts = names.map(|(.., path)| fs::read(path));
         let [Ok(ours), Ok(new)] = &texts else {
             for ((.., path), text) in names.iter().zip(&texts) {
@@ -1013,7 +1043,10 @@ impl<'a> Run<'a> {
             return;
         };
         if ours == new {
-            return ui.say("the same text, but only one of them is a program");
+            return ui.say(match disk::same(names[0].2, names[1].2) {
+                Ok(true) => "both are the same",
+                _ => "the same text, but only one of them is a program",
+            });
         }
         let texts = [ours, new].map(|text| std::str::from_utf8(text).ok());
         let [Some(old), Some(now)] = texts.map(|text| text.filter(|t| !t.contains('\0'))) else {
@@ -1145,13 +1178,23 @@ impl<'a> Run<'a> {
             return;
         };
         let shown = ui.show(&backup);
+        // It may be the config from before moy, or an old version of the
+        // package after `take`. Nothing tells which, so it can be looked at.
+        let words: &[_] = match link.source.is_file() && disk::is_file(&backup) {
+            true => &["diff", "undo", "skip"],
+            false => &["undo", "skip"],
+        };
         if ui.dry {
             ui.row(self.width, package, "choose", &shown);
-            return self.detail("undo / skip");
+            return self.detail(&words.join(" / "));
         }
         ui.say(&format!("\n{shown} exists"));
-        if ui.ask(&["undo", "skip"], "skip") == "skip" {
-            return self.finish(true, package, link);
+        loop {
+            match ui.ask(words, "skip") {
+                "diff" => self.show_diff([('-', "dots", &link.source), ('+', "back", &backup)]),
+                "skip" => return self.finish(true, package, link),
+                _ => break,
+            }
         }
         let done = self.attempt(&format!("bring back {shown}"), |undo| {
             if was_attached {

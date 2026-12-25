@@ -552,7 +552,7 @@ fn a_folder_with_other_files_is_no_conflict() {
     home.write(".abc/cache/more", "m");
     assert_eq!(home.read(".abc/cache/junk"), "j");
     assert!(!home.exists(".dotfiles/abc/.abc/cache"));
-    assert!(!home.moy("s").out.contains("cache"));
+    has(&home.moy("s"), "found new in ~/.abc: cache");
 }
 
 #[test]
@@ -788,6 +788,81 @@ fn a_pipe_cannot_be_taken() {
 }
 
 #[test]
+fn takes_several_files() {
+    let home = Home::with(&[]);
+    for name in ["a", "b", "sub/c"] {
+        home.write(&format!(".abc/{name}"), name);
+    }
+    let before = home.snapshot();
+    let ran = home.moy("a abc ~/.abc/a ~/.abc/b --dry-run");
+    has(&ran, "abc attach ~/.abc/a");
+    has(&ran, "abc attach ~/.abc/b");
+    assert_eq!(ran.out.matches("nothing changed yet").count(), 1);
+    assert_eq!(home.snapshot(), before);
+
+    // What fails does not stop the rest.
+    let ran = home.moy("a abc ~/.abc/a ~/.abc/nope ~/.abc/b");
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    has(&ran, "~/.abc/nope does not exist");
+    assert!(home.is_link(".abc/a") && home.is_link(".abc/b"));
+    // Again, and with a folder.
+    let ran = home.answer("a abc ~/.abc/a ~/.abc/sub", "o\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "abc attached ~/.abc/a");
+    assert!(home.is_link(".abc/sub/c"));
+
+    let ran = home.moy("d abc ~/.abc/a ~/.abc/b");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(!home.exists(".abc/a") && !home.exists(".abc/b"));
+    assert!(home.is_link(".abc/sub/c"));
+
+    // Before the first run it asks only once.
+    let home = Home::fresh(&[]);
+    home.write(".a", "a");
+    home.write(".b", "b");
+    let ran = home.answer("a abc ~/.a ~/.b", "s\ns\n");
+    assert_eq!(ran.out.matches("config ~/.dotfiles?").count(), 1);
+    assert_eq!(ran.code, 1);
+    // Also if it cannot be done.
+    fs::set_permissions(home.at(".dotfiles"), fs::Permissions::from_mode(0o500)).unwrap();
+    let ran = home.answer("a abc ~/.a ~/.b", "o\no\n");
+    fs::set_permissions(home.at(".dotfiles"), fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(ran.out.matches("config ~/.dotfiles?").count(), 1);
+    has(&ran, "permission denied");
+    // A path that is wrong in itself does not hide the question.
+    let ran = home.answer("a abc /etc/hosts ~/.a", "o\n");
+    assert_eq!(ran.code, 1);
+    assert!(home.is_link(".a"), "{}", ran.out);
+    // Without moy nothing more can be detached, and that is said.
+    let ran = home.moy("d moy ~/.config/moy/moy.toml ~/.config/moy/other");
+    assert_eq!(ran.code, 1);
+    has(&ran, "moy has no config yet");
+}
+
+#[test]
+fn a_backup_can_be_looked_at_before_undo() {
+    let home = Home::with(&[("zsh/.zshrc", "size=1\n")]);
+    home.write(".zshrc", "size=2\n");
+    assert_eq!(home.answer("a zsh", "t\n").code, 0);
+    // After take the backup is the old version of the package.
+    let ran = home.answer("d zsh", "d\nu\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "- dots ~/.dotfiles/zsh/.zshrc + back ~/.zshrc.back");
+    has(&ran, "- 1 size=2 + 1 size=1");
+    assert_eq!(home.read(".zshrc"), "size=1\n");
+
+    let home = Home::with(&[("zsh/.zshrc", "z")]);
+    assert_eq!(home.moy("a zsh").code, 0);
+    home.write(".zshrc.back", "z");
+    has(&home.answer("d zsh", "d\n"), "both are the same");
+    // A folder cannot be compared.
+    fs::remove_file(home.at(".zshrc.back")).unwrap();
+    assert_eq!(home.moy("a zsh").code, 0);
+    home.write(".zshrc.back/x", "x");
+    has(&home.moy("d zsh"), "~/.zshrc.back exists [u] undo [s] skip");
+}
+
+#[test]
 fn takes_one_more_file() {
     let home = Home::with(&[("amm/.ammonite/a.sc", "a")]);
     home.all("");
@@ -914,7 +989,7 @@ fn gitignore_is_for_git_and_no_config() {
     home.write(".config/zsh/two", "2");
     let ran = home.moy("s");
     assert!(!ran.out.contains("gitignore"), "{}", ran.out);
-    has(&ran, "found new in ~/.config/zsh: 1 file");
+    has(&ran, "found new in ~/.config/zsh: two");
     let before = home.snapshot();
     home.write(".config/zsh/.moyignore", "x");
     for file in [".gitignore", ".config/zsh/.moyignore"] {
@@ -982,7 +1057,7 @@ fn moyignore_needs_no_git() {
         out.contains("~/.ammonite/a.sc") && !out.contains("b.jar"),
         "{out}"
     );
-    assert!(out.contains("found new in ~/.ammonite: 1 file\n"), "{out}");
+    assert!(out.contains("found new in ~/.ammonite: new.sc\n"), "{out}");
 }
 
 #[test]
@@ -1466,7 +1541,7 @@ fn detach_and_restore() {
     // Enter keeps the backup where it is.
     let ran = home.answer("d zsh", "\n");
     assert_eq!(ran.code, 0);
-    has(&ran, "~/.zshrc.back exists [u] undo [s] skip");
+    has(&ran, "~/.zshrc.back exists [d] diff [u] undo [s] skip");
     assert!(!home.exists(".zshrc") && home.exists(".zshrc.back"));
     assert_eq!(home.read(".dotfiles/zsh/.zshrc"), "mine");
 
@@ -2019,22 +2094,35 @@ fn status_tells_what_is_new() {
     let before = home.snapshot();
     let ran = home.moy("s");
     assert_eq!(ran.code, 0, "{}", ran.out);
-    let end = "\n\nfound new in ~/.abc: 1 file, 1 folder\n\
-               found new in ~/.abc/themes: 2 files\n\
-               found new in ~/.config/app: 1 folder\n";
+    let end = "\n\nfound new in ~/.abc: new, cache/\n\
+               found new in ~/.abc/themes: blue, light\n\
+               found new in ~/.config/app: more/\n";
     assert!(ran.out.ends_with(end), "{}", ran.out);
-    has(&home.moy("s abc"), "found new in ~/.abc: 1 file, 1 folder");
+    has(&home.moy("s abc"), "found new in ~/.abc: new, cache/");
     assert!(!home.moy("s abc").out.contains("app"));
     quiet(&home.moy("s zsh"));
     quiet(&home.moy("a"));
     quiet(&home.moy("a abc"));
     assert_eq!(home.snapshot(), before);
 
+    // Not more than three names.
+    home.write(".abc/themes/red", "r");
+    has(&home.moy("s"), "in ~/.abc/themes: blue, light, red found");
+    home.write(".abc/themes/pink", "p");
+    home.write(".abc/themes/zinc", "z");
+    has(
+        &home.moy("s"),
+        "in ~/.abc/themes: blue, light, pink, 2 more",
+    );
+    for name in ["red", "pink", "zinc"] {
+        fs::remove_file(home.at(&format!(".abc/themes/{name}"))).unwrap();
+    }
+
     // What is in .moyignore is no news.
     ignore(&home, "abc/.abc", "cache/\n/new\n");
     let ran = home.moy("s");
     assert!(!ran.out.contains("in ~/.abc:"), "{}", ran.out);
-    has(&ran, "found new in ~/.abc/themes: 2 files");
+    has(&ran, "found new in ~/.abc/themes: blue, light");
 }
 
 /// Write the rules for this folder of a package.
@@ -2052,7 +2140,7 @@ fn news_only_next_to_files_of_the_package() {
     let ran = home.moy("s");
     assert!(!ran.out.contains("found new"), "{}", ran.out);
     home.write(&format!("{user}/keys.json"), "k");
-    let end = format!("\n\nfound new in ~/{user}: 1 file\n");
+    let end = format!("\n\nfound new in ~/{user}: keys.json\n");
     let ran = home.moy("s");
     assert!(ran.out.ends_with(&end), "{}", ran.out);
 }
@@ -2072,7 +2160,7 @@ fn a_folder_with_nothing_to_take_is_no_news() {
     assert!(!ran.out.contains("found new"), "{}", ran.out);
     // One good file is enough, also behind an ignored one.
     home.write(".abc/logs/deep/b", "b");
-    has(&home.moy("s"), "found new in ~/.abc: 1 folder");
+    has(&home.moy("s"), "found new in ~/.abc: logs/");
 }
 
 #[test]
@@ -2084,7 +2172,7 @@ fn a_file_that_a_rule_takes_back_is_news() {
     for rules in ["*\n!*/\n!*.toml\n", "/sub/*\n!/sub/b.toml\n"] {
         ignore(&home, "abc/.abc", rules);
         has(&home.moy("a abc ~/.abc --dry-run"), "skip sub/ (1 file)");
-        has(&home.moy("s"), "found new in ~/.abc: 1 folder");
+        has(&home.moy("s"), "found new in ~/.abc: sub/");
     }
     ignore(&home, "abc/.abc", "sub/\n");
     let ran = home.moy("s");
@@ -2309,7 +2397,7 @@ fn dry_run_changes_nothing() {
     let ran = home.answer("d --dry-run", "o\nu\nu\n");
     has(
         &ran,
-        "git detach ~/.gitconfig git choose ~/.gitconfig.back undo / skip",
+        "git detach ~/.gitconfig git choose ~/.gitconfig.back diff / undo / skip",
     );
     has(
         &ran,
@@ -2649,12 +2737,16 @@ fn random_actions(seed: u64) {
         let name = dice.one(NAMES);
         let place = home.at(dice.one(PLACES));
         let place = place.display();
-        let mut args = match dice.below(9) {
+        let other = home.at(dice.one(PLACES));
+        let other = other.display();
+        let mut args = match dice.below(11) {
             0 | 1 => "a".into(),
             2 => format!("a {name}"),
             3..=5 => format!("a {name} {place}"),
             6 => "d".into(),
             7 => format!("d {name}"),
+            8 => format!("a {name} {place} {other}"),
+            9 => format!("d {name} {place} {other}"),
             _ => format!("d {name} {place}"),
         };
         let mut looks = false;
@@ -2665,7 +2757,7 @@ fn random_actions(seed: u64) {
             _ => {}
         }
         let words = [
-            "okay", "okay", "okay", "back", "take", "take", "diff", "undo", "redo", "skip",
+            "okay", "okay", "okay", "back", "take", "take", "diff", "diff", "undo", "redo", "skip",
         ];
         let answers: Vec<&str> = (0..8).map(|_| dice.one(&words)).collect();
         // Sometimes a folder is closed, so that a step on the way fails.

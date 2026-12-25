@@ -46,6 +46,7 @@ moy c [path]        config
 | `moy a zsh` | attach one package |
 | `moy a zsh ~/.zshrc` | move a file from the system into a package, and attach it |
 | `moy a nvim ~/.config/nvim` | the same for the files directly in a folder |
+| `moy a nvim ~/.config/nvim/*.lua` | the same for several files |
 | `moy d` | show the status, ask, then detach everything, moy too, unless a package cannot be read or has a link in it |
 | `moy d zsh` | detach one package |
 | `moy d zsh ~/.zshrc` | detach one file |
@@ -71,7 +72,7 @@ Every file in a package gets its own link. Folders are never linked: `moy` creat
 A new file in `~/.config/nvim` is not in your dotfiles by itself. `moy s` tells you about it below the list:
 
 ```
-found new in ~/.config/nvim: 1 file, 1 folder
+found new in ~/.config/nvim: new.lua, themes/
 ```
 
 Add it with `moy a nvim ~/.config/nvim/new.lua`. To hear nothing about a file, see [.moyignore](#moyignore).
@@ -149,7 +150,7 @@ These stay where they are: what is in `.moyignore`, links and a nested `.git`. I
 | `diff` | show the first 10 changed lines, then ask again: `dots` is the file in the package, `home` the one in your home folder |
 | `take` | the file in your home folder is the right one: put it into the package, and keep the old version of the package as `.back` |
 | `back` | the file in the package is the right one: rename the other one to `.back`, then attach |
-| `undo` | bring back a `.back`, or put things back after a failure |
+| `undo` | bring back a `.back`, or put things back after a failure. Before that, `diff` shows how the `.back` differs from the file in the package |
 | `redo` | try again after a failure |
 
 `diff` and `take` are only there for two files, not for a link to somewhere else.

@@ -15,6 +15,11 @@ pub fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
+/// A file itself, not a link to one.
+pub fn is_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
 pub fn at(path: &Path, e: io::Error) -> String {
     format!("{}: {}", show(path), reason(&e))
 }
