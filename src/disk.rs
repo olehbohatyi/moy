@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, DirEntryExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub fn exists(path: &Path) -> bool {
@@ -27,6 +27,36 @@ pub fn entries(dir: &Path) -> Result<Vec<(OsString, PathBuf)>, String> {
     }
     all.sort();
     Ok(all)
+}
+
+/// The path `rel` below `dir` with the names as they are on the disk. macOS
+/// finds `.zshrc` also as `.ZSHRC`, but a link and a package need the real name.
+/// What is not there keeps the name it was given.
+pub fn real_names(dir: &Path, rel: &Path) -> PathBuf {
+    let mut real = PathBuf::new();
+    for part in rel {
+        let name = real_name(&dir.join(&real), part);
+        real.push(name.as_deref().unwrap_or(part));
+    }
+    real
+}
+
+/// None if nothing is there, or if the folder cannot be read.
+fn real_name(dir: &Path, name: &OsStr) -> Option<OsString> {
+    let meta = fs::symlink_metadata(dir.join(name)).ok()?;
+    let mut found = None;
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let real = entry.file_name();
+        if real == name {
+            return Some(real);
+        }
+        // Hard links are one file with many names: the same letters win.
+        let alike = real.to_string_lossy().to_lowercase() == name.to_string_lossy().to_lowercase();
+        if alike || (found.is_none() && entry.ino() == meta.ino()) {
+            found = Some(real);
+        }
+    }
+    found
 }
 
 // ---------------------------------------------------------------- comparing

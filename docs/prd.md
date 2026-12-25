@@ -207,6 +207,7 @@ Identical means the same size, bytes and executable bits. Dates are ignored.
 - Only in the package: attach.
 - In both: the questions of 8.2.
 - Refused: paths outside home, the folders of many programs in 7.2, links.
+- Names are taken from the disk, not from the command: macOS finds `~/.zshrc` also as `~/.ZSHRC`. If the package has the file already, its name counts. The same holds for `moy d [name] [path]` and for the name of a package.
 
 ### 8.4 Detach
 

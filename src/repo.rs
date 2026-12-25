@@ -173,6 +173,12 @@ impl Repo {
         Some(root.into()).filter(|r: &PathBuf| r.is_dir())
     }
 
+    /// The name of a package as it is on the disk.
+    pub fn real_name(&self, name: &str) -> String {
+        let real = disk::real_names(&self.root, Path::new(name));
+        real.to_str().unwrap_or(name).into()
+    }
+
     pub fn own_folder(&self) -> PathBuf {
         self.root.join("moy").join(OWN)
     }
@@ -648,6 +654,20 @@ pub fn expand(ui: &Ui, path: &Path) -> Result<PathBuf, String> {
             .join(path),
     };
     Ok(clean(&full))
+}
+
+/// A typed path below the home folder, with the names as they are on the disk.
+pub fn below_home(ui: &Ui, path: &Path) -> Option<PathBuf> {
+    let rel = match ui.below_home(path) {
+        Some(rel) => rel.to_path_buf(),
+        // The home folder itself may be typed in another case.
+        None => {
+            let root = Path::new("/");
+            let real = root.join(disk::real_names(root, path.strip_prefix(root).ok()?));
+            ui.below_home(&real)?.to_path_buf()
+        }
+    };
+    Some(disk::real_names(&ui.home, &rel))
 }
 
 /// Resolve `.` and `..` in the text of a path, without following links.

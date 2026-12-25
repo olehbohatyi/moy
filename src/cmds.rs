@@ -315,6 +315,7 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
 
 pub fn attach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
     let repo = open(ui)?;
+    let name = &*repo.real_name(name);
     let mut package = known(ui, &repo, name)?;
     repo.unwanted(ui, &mut package, false, &mut Vec::new());
     if repo.skipped()?.iter().any(|s| s == name) {
@@ -339,12 +340,10 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
         return Err(format!("{name:?} cannot be a package name"));
     }
     let path = repo::expand(ui, path)?;
-    let shown = ui.show(&path);
-    let rel = ui
-        .below_home(&path)
+    let rel = repo::below_home(ui, &path)
         .filter(|r| !r.as_os_str().is_empty())
-        .ok_or_else(|| format!("{shown} is not inside your home folder"))?
-        .to_path_buf();
+        .ok_or_else(|| format!("{} is not inside your home folder", ui.show(&path)))?;
+    let shown = ui.show(&ui.home.join(&rel));
     if repo::is_shared(&rel) {
         return Err(format!(
             "{shown} is shared by many programs, choose something inside it"
@@ -360,6 +359,11 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     }
 
     let repo = open(ui)?;
+    let name = &*repo.real_name(name);
+    // What the package has already counts, also if the system has it in another
+    // case or not at all.
+    let rel = disk::real_names(&repo.root.join(name), &rel);
+    let shown = ui.show(&ui.home.join(&rel));
     let mut package = Package::empty(name);
     if repo.root.join(name).is_dir() {
         package = repo.package(ui, name)?;
@@ -554,6 +558,7 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
 
 pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
     let repo = open(ui)?;
+    let name = &*repo.real_name(name);
     let package = repo.placed(ui, known(ui, &repo, name)?);
     let mut run = Run::new(ui, repo, std::slice::from_ref(&package));
     for link in &package.links {
@@ -572,11 +577,13 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
 /// `moy d [name] [file]`
 pub fn detach_file(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     let repo = open(ui)?;
+    let name = &*repo.real_name(name);
     let package = known(ui, &repo, name)?;
     let path = repo::expand(ui, path)?;
-    let shown = ui.show(&path);
-    let missing = || format!("{shown} is not in the package {name}");
-    let rel = ui.below_home(&path).ok_or_else(missing)?;
+    let missing = || format!("{} is not in the package {name}", ui.show(&path));
+    let rel = repo::below_home(ui, &path).ok_or_else(missing)?;
+    let rel = &*disk::real_names(&repo.root.join(name), &rel);
+    let shown = ui.show(&ui.home.join(rel));
     let link = repo.link(ui, name, rel);
     let state = repo.state(ui, &link);
     let there = disk::exists(&link.source)
