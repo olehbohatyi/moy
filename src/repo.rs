@@ -95,6 +95,9 @@ pub enum State {
     Folded(Link),
     /// Our own link, but the file it leads to is gone from the dotfiles folder.
     Orphaned(PathBuf),
+    /// Our own link, but the whole dotfiles folder has moved, and the package has
+    /// the file at its new place. Attach renews it in any case.
+    Moved(PathBuf),
     /// A link to somewhere else.
     Foreign(PathBuf),
     /// Nothing moy can solve; the reason.
@@ -221,9 +224,22 @@ impl Repo {
         let all = std::mem::take(&mut package.links).into_iter();
         let (unwanted, wanted): (Vec<_>, Vec<_>) = all.partition(|l| skip || l.ignored);
         package.links = wanted;
-        for link in unwanted {
+        for mut link in unwanted {
             let mut gone = match self.state(ui, &link) {
                 State::Orphaned(_) => link,
+                // Attached before the dotfiles folder has moved: stays attached.
+                State::Moved(_) => {
+                    package.add(link);
+                    continue;
+                }
+                State::Folded(folder) if self.moved(&folder.target, &folder.source).is_some() => {
+                    // Rules never get a link.
+                    if !link.rel.file_name().is_some_and(rule::is_rules) {
+                        link.ignored = false;
+                        package.add(link);
+                    }
+                    continue;
+                }
                 State::Folded(folder) if !folder.target.exists() => folder,
                 _ if skip => continue,
                 _ => {
@@ -286,25 +302,27 @@ impl Repo {
     /// Where the link `target` leads to, if moy or GNU Stow made it and the file
     /// is gone. A link by hand to another path of the dotfiles is not ours.
     fn orphan(&self, target: &Path, rel: &Path) -> Option<PathBuf> {
-        let to = fs::read_link(target).ok()?;
-        // The system may find something where the text of the link does not.
-        if target.exists() {
-            return None;
-        }
-        // Stow makes relative links.
-        let to = match to.is_absolute() {
-            true => clean(&to),
-            false => clean(&target.parent()?.canonicalize().ok()?.join(to)),
-        };
+        let to = dead_link(target)?;
         let mut parts = to.strip_prefix(&self.root).ok()?.components();
         let package = parts.next()?;
         if parts.as_path() != rel || package.as_os_str().to_string_lossy().starts_with('.') {
             return None;
         }
-        // Only if it is really gone, and not if it just cannot be read.
-        use std::io::ErrorKind::{NotADirectory, NotFound};
-        let gone = fs::symlink_metadata(&to).err()?;
-        matches!(gone.kind(), NotFound | NotADirectory).then_some(to)
+        is_gone(&to).then_some(to)
+    }
+
+    /// Where the link `target` leads to, if moy or GNU Stow made it for this
+    /// place of this package while the dotfiles folder was somewhere else. That
+    /// folder has to be gone: it may be the one of somebody else.
+    pub fn moved(&self, target: &Path, source: &Path) -> Option<PathBuf> {
+        let to = dead_link(target)?;
+        let ours = source.strip_prefix(&self.root).ok()?;
+        let old = to.ancestors().nth(ours.components().count())?;
+        // A disk that is not there now: its files are not gone.
+        let volume = |rest: &Path| Some(Path::new("/Volumes").join(rest.iter().next()?));
+        let away = old.strip_prefix("/Volumes").ok().and_then(volume);
+        let away = away.is_some_and(|volume| is_gone(&volume));
+        (to.ends_with(ours) && is_gone(old) && !away).then_some(to)
     }
 
     pub fn package(&self, ui: &Ui, name: &str) -> Result<Package, String> {
@@ -344,7 +362,10 @@ impl Repo {
             let folded = target.is_symlink()
                 && match target.canonicalize() {
                     Ok(real) => real == source,
-                    Err(_) => self.orphan(&target, &rel).is_some(),
+                    Err(_) => {
+                        self.orphan(&target, &rel).is_some()
+                            || self.moved(&target, &source).is_some()
+                    }
                 };
             folded.then_some(Link {
                 rel,
@@ -532,6 +553,11 @@ impl Repo {
             if let Some(source) = self.orphan(&link.target, &link.rel) {
                 return State::Orphaned(source);
             }
+            if disk::exists(&link.source)
+                && let Some(source) = self.moved(&link.target, &link.source)
+            {
+                return State::Moved(source);
+            }
             return match fs::read_link(&link.target) {
                 Ok(to) => State::Foreign(link.target.parent().unwrap_or(above).join(to)),
                 Err(e) => State::Blocked(reason(&e)),
@@ -551,6 +577,26 @@ impl Repo {
             State::File
         }
     }
+}
+
+/// The text of a link that leads nowhere, as a full path.
+fn dead_link(target: &Path) -> Option<PathBuf> {
+    let to = fs::read_link(target).ok()?;
+    // The system may find something where the text of the link does not.
+    if target.exists() {
+        return None;
+    }
+    // Stow makes relative links.
+    Some(match to.is_absolute() {
+        true => clean(&to),
+        false => clean(&target.parent()?.canonicalize().ok()?.join(to)),
+    })
+}
+
+/// Really gone, and not only impossible to read.
+fn is_gone(path: &Path) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    fs::symlink_metadata(path).is_err_and(|e| matches!(e.kind(), NotFound | NotADirectory))
 }
 
 /// `.a/b/c` gives `.a` and `.a/b`.

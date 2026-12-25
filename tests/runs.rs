@@ -1767,6 +1767,142 @@ fn a_relative_dead_link_of_stow() {
     assert!(!home.exists(".colors"));
 }
 
+/// The dotfiles folder is now at `~/dots`, and moy knows it.
+fn moved(home: &Home) {
+    fs::rename(home.at(".dotfiles"), home.at("dots")).unwrap();
+    let ran = home.moy("c ~/dots");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+}
+
+#[test]
+fn a_moved_dotfiles_folder_gets_new_links() {
+    let home = two_attached();
+    home.write(".dotfiles/old/.old/x", "x");
+    home.write(".dotfiles/stow/.stow/y", "y");
+    home.write(".dotfiles/stow/.stowrc", "rc");
+    // By moy 0.1.0, and by GNU Stow.
+    symlink(home.at(".dotfiles/old/.old"), home.at(".old")).unwrap();
+    symlink(".dotfiles/stow/.stow", home.at(".stow")).unwrap();
+    symlink(".dotfiles/stow/.stowrc", home.at(".stowrc")).unwrap();
+    moved(&home);
+
+    let ran = home.moy("s");
+    has(&ran, "abc orphaned ~/.config/abc/a");
+    has(&ran, "old detached ~/.old (old folder link, 1 file)");
+    has(&ran, "stow orphaned ~/.stowrc");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    let before = home.snapshot();
+    has(&home.moy("a --dry-run"), "abc attach ~/.config/abc/a");
+    assert_eq!(before, home.snapshot());
+
+    let ran = home.all("");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    for (path, text) in [(".old/x", "x"), (".stow/y", "y"), (".stowrc", "rc")] {
+        assert!(home.is_link(path), "{path}");
+        assert_eq!(home.read(path), text);
+    }
+    assert_eq!(home.read(".config/abc/a"), "one");
+    let ran = home.moy("s");
+    assert!(!ran.out.contains("orphaned"), "{}", ran.out);
+    assert!(!ran.out.contains("detached"), "{}", ran.out);
+}
+
+#[test]
+fn what_was_attached_stays_attached_after_a_move() {
+    let home = Home::with(&[
+        ("abc/.abc/a", "a"),
+        ("abc/.abc/b", "b"),
+        ("i3/.i3", "i"),
+        ("old/.old/x", "x"),
+    ]);
+    symlink(home.at(".dotfiles/old/.old"), home.at(".old")).unwrap();
+    for name in ["abc", "i3"] {
+        assert_eq!(home.moy(&format!("a {name}")).code, 0);
+    }
+    // Neither a new rule nor `[skip]` removes a link, so a move does not either.
+    ignore(&home, "abc/.abc", "a\n");
+    let skip = "[skip]\nmacos = [\"i3\", \"old\"]\nlinux = [\"i3\", \"old\"]\n";
+    home.write(".dotfiles/moy/.config/moy/moy.toml", skip);
+    moved(&home);
+    let ran = home.moy("a --dry-run");
+    assert!(!ran.out.contains("detach"), "{}", ran.out);
+    let ran = home.all("");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    for (path, text) in [
+        (".abc/a", "a"),
+        (".abc/b", "b"),
+        (".i3", "i"),
+        (".old/x", "x"),
+    ] {
+        assert_eq!(home.read(path), text);
+        assert!(home.is_link(path), "{path}");
+    }
+}
+
+#[test]
+fn a_moved_folder_link_keeps_its_ignored_files() {
+    let cases = ["cache\n", "*\n"].map(|rules| [(rules, "a"), (rules, "a old ~/.old")]);
+    for (rules, command) in cases.into_iter().flatten() {
+        let home = Home::with(&[
+            ("old/.old/x", "x"),
+            ("old/.old/cache", "c"),
+            ("old/.old/.gitignore", "g"),
+        ]);
+        ignore(&home, "old/.old", rules);
+        symlink(home.at(".dotfiles/old/.old"), home.at(".old")).unwrap();
+        moved(&home);
+        let ran = match command {
+            "a" => home.all(""),
+            named => home.moy(named),
+        };
+        assert_eq!(ran.code, 0, "{}", ran.out);
+        assert!(!home.is_link(".old"), "{}", ran.out);
+        assert!(ran.out.contains("~/.old/cache"), "{}", ran.out);
+        assert_eq!(home.read(".old/x"), "x");
+        assert_eq!(home.read(".old/cache"), "c");
+        assert!(!home.exists(".old/.moyignore") && !home.exists(".old/.gitignore"));
+        assert!(!home.moy("a").out.contains("attach all"));
+    }
+}
+
+#[test]
+fn a_disk_that_is_not_there_is_not_gone() {
+    let home = Home::with(&[("zsh/.zshrc", "z")]);
+    let away = "/Volumes/moy-test-no-such-disk/dots/zsh/.zshrc";
+    symlink(away, home.at(".zshrc")).unwrap();
+    // Not with `Home::run`: this path has a capital letter.
+    let mut command = Command::new(env!("CARGO_BIN_EXE_moy"));
+    let done = command.arg("s").env("HOME", &home.0).output().unwrap();
+    let out = String::from_utf8_lossy(&done.stdout);
+    let row = format!("zsh   conflict   ~/.zshrc -> {away}");
+    assert!(out.contains(&row), "{out}");
+}
+
+#[test]
+fn links_of_a_moved_dotfiles_folder_can_be_detached() {
+    let home = two_attached();
+    moved(&home);
+    assert_eq!(home.answer("d", "okay\n").code, 0);
+    assert!(!home.exists(".config/abc"));
+    assert_eq!(home.read("dots/abc/.config/abc/a"), "one");
+}
+
+#[test]
+fn a_link_into_a_folder_that_only_looks_like_the_old_one() {
+    let home = Home::with(&[("abc/.abc", "one"), ("zsh/.zshrc", "two")]);
+    // The other folder is still there, only without this file.
+    fs::create_dir(home.at("other")).unwrap();
+    symlink(home.at("other/abc/.abc"), home.at(".abc")).unwrap();
+    // The folder is gone, but this was the file of another package.
+    symlink(home.at("gone/bash/.zshrc"), home.at(".zshrc")).unwrap();
+    let ran = home.moy("s");
+    has(&ran, "abc conflict ~/.abc -> ~/other/abc/.abc");
+    has(&ran, "zsh conflict ~/.zshrc -> ~/gone/bash/.zshrc");
+    let before = home.snapshot();
+    home.all("s\ns\n");
+    assert_eq!(before, home.snapshot());
+}
+
 #[test]
 fn dead_links_that_are_not_ours_stay() {
     let home = Home::with(&[("abc/.config/abc/a", "one")]);
