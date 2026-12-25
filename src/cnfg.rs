@@ -39,7 +39,7 @@ pub fn skipped(text: &str, os: &str) -> Result<Vec<String>, String> {
         let (key, value) = line.split_once('=').ok_or_else(|| fail(text::A_NAME))?;
         let key = key.trim().to_string();
         if !in_skip {
-            return Err(fail(text::ONE_SKIP));
+            return Err(fail(text::BELOW_SKIP));
         }
         if !matches!(key.as_str(), "macos" | "linux") {
             return Err(fail(text::A_SYSTEM));
@@ -140,5 +140,25 @@ mod tests {
         ] {
             assert!(skipped(bad, "macos").is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn says_what_is_wrong() {
+        for (text, why) in [
+            ("macos = []\n[skip]", text::BELOW_SKIP),
+            ("[skip]\n[skip]", text::ONE_SKIP),
+            ("[skip]\nmac = []", text::A_SYSTEM),
+            ("[skip]\nmacos", text::A_NAME),
+            ("[skip]\nmacos = [a]", text::A_LIST),
+            ("[skip]\nmacos = []\nmacos = []", text::TWICE),
+            ("[skip]\nmacos = [", text::NO_END),
+        ] {
+            let said = skipped(text, "macos").unwrap_err();
+            assert!(said.ends_with(&format!("\n{why}")), "{text}: {said}");
+        }
+        // The example in the phrase is right.
+        let example = text::A_NAME.strip_prefix("like ").unwrap();
+        let found = skipped(&format!("[skip]\n{example}"), "macos");
+        assert_eq!(found, Ok(vec!["i3".to_string()]));
     }
 }

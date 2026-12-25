@@ -14,6 +14,7 @@ phrases! {
     CONFIG_USUAL = "config ~/.dotfiles?";
     ATTACH_ALL = "attach all of them?";
     DETACH_ALL = "detach all and moy?";
+    DETACH_REST = "detach all but moy?";
     FILES_SAFE = "your files are safe";
     START_ANEW = "moy will start anew";
     TYPE_LETTER = "type a letter above";
@@ -35,13 +36,13 @@ phrases! {
     // What is wrong.
     TOO_MANY = "too many words here";
     NOT_UTF8 = "name is not in utf8";
-    NO_HOME = "HOME is not set yet";
+    NO_HOME = "HOME is not correct";
     NO_UNDO = "could not undo this";
     CHANGED = "it has just changed";
     NO_FOLDER = "a folder is missing";
     DOTS_INSIDE = "dotfiles are inside";
     ONLY_FILES = "only files are used";
-    NO_FILE = "it has to be a file";
+    NO_FILE = "file or folder only";
     RULES = "rules are no config";
     // The answer diff.
     EQUAL = "the files are equal";
@@ -50,9 +51,10 @@ phrases! {
     TOO_LONG = "too long to compare";
     NO_BREAK = "no line break after";
     // In moy.toml.
+    BELOW_SKIP = "put it below [skip]";
     ONE_SKIP = "expected one [skip]";
     A_SYSTEM = "use macos, or linux";
-    A_NAME = "expected os = [\"b\"]";
+    A_NAME = "like macos = [\"i3\"]";
     A_LIST = "expected [\"a\", \"b\"]";
     TWICE = "it is already there";
     NO_END = "the list has no end";
