@@ -423,6 +423,7 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
         return Err(format!("{shown} is in {} of {}", rule::NAME, plain(name)));
     }
     if folder {
+        repo.unwanted(ui, &mut package, false, &mut Vec::new());
         return take_folder(ui, repo, package, &link, &state);
     }
     if !in_package {

@@ -243,7 +243,7 @@ moy will start anew
 - The files stay in the dotfiles folder. Unless `undo` brings back a backup, a program has no config until the next attach.
 - If a backup exists, `moy` asks `diff`, `undo` or `skip`. `undo` brings back the newest one. After `take` that is the old version of the package. `moy` does not remember where a backup is from, but `diff` shows how it differs from the package: `dots` and `back`. This also works later, when the link is already gone.
 - `moy` itself goes last. The next run is a first run.
-- If a package cannot be read or has a link in it, `moy` does not know all of its links, and some may stay. `moy` stays too, and asks `detach all but moy?`. Run `moy d` again when the package is in order.
+- If a package cannot be read or has a link in it, `moy` does not know all of its links, and some may stay. `moy` stays too, and asks `detach all but moy?`. Run `moy d` again when the package is in order. A skipped package counts too, since it may still be attached. `moy d moy` detaches `moy` in any case.
 
 ### 8.5 Dry run
 
@@ -422,7 +422,7 @@ One milestone per heading, one issue per row, in this order.
 | 24 | Test random actions | After any of them, every file still exists somewhere | pull request |
 | 25 | Read `.moyignore` without git | `moy s` works on a computer without git, the answers are the ones of git | pull request |
 | 26 | Repair the links after the dotfiles folder has moved | `mv`, `moy c [path]` and `moy a` are enough | pull request |
-| 27 | Fix small faults in status, detach and help | One unreadable folder does not stop the rest, `moy` always shows the help | pull request |
+| 27 | Fix small faults in status, detach and help | One unreadable folder does not stop the rest, `moy` shows the help also when the first run is skipped | pull request |
 | 28 | Take several files, name new files, compare a backup | `moy a nvim ~/.config/nvim/*.lua` works, `moy s` gives names, `moy d` offers `diff` | pull request |
 | 29 | Give fixed phrases 19 characters | A test counts them | pull request |
 
