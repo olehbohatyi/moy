@@ -17,6 +17,20 @@ moy a / d --dry-run
 
 I made it for myself and use it on a Mac with an Intel processor, so that is the only ready binary for now. Want it on another Mac or on Linux? Build it yourself, see [Build](#build). Builds for more systems may come later.
 
+## Install
+
+With [boy](https://github.com/olehbohatyi/boy), my package manager:
+
+```
+boy i moy
+```
+
+Without it, download the archive from the [latest release](https://github.com/olehbohatyi/moy/releases/latest), unpack it, and put `moy` in a folder on your `PATH`. The program is not signed by Apple, so macOS blocks a copy that was downloaded with a browser. Allow it once:
+
+```
+xattr -d com.apple.quarantine moy
+```
+
 ## Commands
 
 ```
@@ -83,7 +97,7 @@ It counts for its folder and everything below. `moy` leaves these files alone:
 
 ## A new computer
 
-1. Install `moy`.
+1. [Install](#install) `moy`.
 2. Put your dotfiles folder at `~/.dotfiles`, for example with `git clone`.
 3. Run `moy`. It finds the folder and asks `config ~/.dotfiles?`
 4. Run `moy a`.
