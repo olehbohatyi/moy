@@ -37,7 +37,7 @@ All output is in small letters, except names of the user's files. Paths in the h
 | Commands | 6 | `attach` `detach` `status` `config` |
 | Dry run | 6 | `attach` `detach` `choose` |
 | States | 8 | `attached` `detached` `orphaned` `conflict` |
-| Answers | 4 | `okay` `skip` `back` `undo` `redo` |
+| Answers | 4 | `okay` `skip` `diff` `take` `back` `undo` `redo` |
 | Moving a folder in | 4 | `here` `skip` `stay` |
 
 Every line of the help has 19 characters when the folder is `~/.dotfiles` and the version has five:
@@ -192,7 +192,8 @@ Then, or directly with a name:
 | identical file | replace by the link, without a question |
 | a folder above is linked as a whole into the package, by 0.1.0 or GNU Stow | make it a normal folder with a link for each file, without a question |
 | a folder above is a foreign link | show as conflict, change nothing |
-| different file, or a foreign link | ask `back`, `skip` |
+| different file | ask `diff`, `take`, `back`, `skip` |
+| a foreign link, or a folder where a file should be | ask `back`, `skip` |
 | impossible (parent is not a folder, target contains the dotfiles folder, and so on) | show as conflict, change nothing |
 
 `skip` affects one path, the rest goes on. Files that are only at the target are not looked at.
@@ -234,7 +235,7 @@ Same order as the real run, no questions, ends with `nothing changed yet`.
 ```
 nvim   attach   ~/.config/nvim/init.lua
 zsh    choose   ~/.zshrc
-                back / skip
+                diff / take / back / skip
 
 nothing changed yet
 ```
@@ -245,6 +246,8 @@ nothing changed yet
 |---|---|---|
 | `okay` | yes | |
 | `skip` | leave alone | everywhere except failures |
+| `diff` | show the difference, then ask again | |
+| `take` | the version in the system goes into the package, the old one of the package becomes `.back` in the system, then attach | |
 | `back` | rename to `.back`, then attach | |
 | `undo` | bring back what was there | failures |
 | `redo` | try again | |
@@ -253,7 +256,27 @@ The first letter is enough. Enter, end of input, or no terminal give the default
 
 ### 8.7 Backups
 
-`<name>.back`, then `.back.2`, `.back.3`. A backup is never overwritten. The highest number is the newest.
+`<name>.back`, then `.back.2`, `.back.3`. A backup is never overwritten. The highest number is the newest. Backups are always in the system, never in the dotfiles folder, also the old version of the package after `take`.
+
+`take` copies the old version to the backup first, then puts the new one into the package in one step, and then sets the link. A failure on the way brings the old version back.
+
+`diff` compares line by line. `moy` does this itself and runs no other program.
+
+```
+- dots   ~/.dotfiles/zsh/.zshrc
++ home   ~/.zshrc
+
+-  2     HISTSIZE=1000
++  2     HISTSIZE=50000
+         ...
++  9     alias v='nvim'
+```
+
+- Only changed lines, each with its number in its own file. `...` stands for lines that are the same.
+- At most 10 lines, then `25 more changed lines`. Long lines are cut around the change.
+- In a terminal the lines are red and green, and the changed part of a line stands out.
+
+For files that are not text it only shows both sizes.
 
 ### 8.8 Failures
 
@@ -280,12 +303,12 @@ Skipped packages are not attached and not shown, unless they are attached alread
 
 ### 8.11 The old way (deprecated)
 
-`moy` 0.1.0 linked a folder as a whole, unless it was in a list of shared folders. That code is still there, marked as `deprecated`, with its answer `take` and the lists `same` and `diff`. `MOY_LIST=1` switches it on, and `tests/list.rs` tests it. It is removed in a later version, once files only has proven itself.
+`moy` 0.1.0 linked a folder as a whole, unless it was in a list of shared folders. That code is still there, marked as `deprecated`, with its answer `take` for a folder and the lists `same` and `diff`. The answers `diff` and `take` for two files are not part of it and stay. `MOY_LIST=1` switches it on, and `tests/list.rs` tests it. It is removed in a later version, once files only has proven itself.
 
 ## 9. Technical
 
 - Rust, edition 2024, no third-party crates. The version is pinned in `rust-toolchain.toml`, for CI and the release too, and updated by hand.
-- `main.rs` arguments, `cmds.rs` the commands, `repo.rs` folder, packages and states, `disk.rs` changes on disk, `cnfg.rs` `moy.toml`, `rule.rs` `.moyignore`, `term.rs` output and questions. File names have four letters.
+- `main.rs` arguments, `cmds.rs` the commands, `repo.rs` folder, packages and states, `disk.rs` changes on disk, `diff.rs` the difference between two texts, `cnfg.rs` `moy.toml`, `rule.rs` `.moyignore`, `term.rs` output and questions. File names have four letters.
 - Unit tests next to the code. `tests/runs.rs` runs the real binary in a temporary home folder. One test there does random things, and every command of `moy` among them has to keep the content of every file somewhere.
 - Only macOS on Intel is supported, built for 10.12 and later. CI, tests and the release use only this system, like `boy`.
 - The Linux parts of the code stay, but are not tested or released for now.
@@ -298,7 +321,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 
 - If a whole folder or package is deleted while attached, and no other package has that folder, its orphaned links are not found. `moy d [name]` before deleting avoids that.
 - A new file next to a config is not in the dotfiles folder until `moy a [name] [path]`.
-- A program that saves by replacing a file replaces the link too. Status then shows a conflict. If it happens to `moy.toml`, `moy` starts anew; `back` keeps the edited file as `.back`.
+- A program that saves by replacing a file replaces the link too. Status then shows a conflict. If it happens to `moy.toml`, `moy` starts anew; `take` puts the edited file into the package.
 - When a folder link becomes a folder, everything in the package gets a link, also a cache that a program has written there.
 - Backups of whole folders made by 0.1.0 are only offered while the folder link is still there.
 - Two packages with the same target conflict with each other.

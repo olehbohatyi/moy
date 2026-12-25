@@ -357,7 +357,9 @@ pub struct Undo {
     pub moved: Option<(PathBuf, PathBuf)>,
     /// (source, link) to be linked again
     pub unlinked: Option<(PathBuf, PathBuf)>,
-    /// Our own copies inside the dotfiles folder.
+    /// (copy of the old version, file of the package) that has a new version
+    pub replaced: Option<(PathBuf, PathBuf)>,
+    /// Our own copies.
     pub copied: Vec<PathBuf>,
 }
 
@@ -370,6 +372,11 @@ impl Undo {
         if let Some((source, link)) = &self.unlinked {
             make_link(source, link)?;
             self.unlinked = None;
+        }
+        if let Some((old, file)) = &self.replaced {
+            let fresh = fresh_copy(old, file)?;
+            fs::rename(&fresh, file).map_err(|e| at(file, e))?;
+            self.replaced = None;
         }
         // Only after the original is back in its place.
         while let Some(copy) = self.copied.pop() {
@@ -583,7 +590,45 @@ pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
     }
 }
 
-/// Copy into the package, and remember it for undo.
+/// A copy of `from` next to `to`, ready to take its place in one step.
+fn fresh_copy(from: &Path, to: &Path) -> Result<PathBuf, String> {
+    let dir = to.parent().ok_or("no parent folder")?;
+    let fresh = dir.join(format!(".moy-fresh-{}", std::process::id()));
+    if exists(&fresh) {
+        return Err(format!("{} already exists", show(&fresh)));
+    }
+    let done = copy(from, &fresh).and_then(|()| match same(from, &fresh)? {
+        true => sync(&fresh),
+        false => Err("it changed while it was copied".into()),
+    });
+    if done.is_err() && exists(&fresh) {
+        remove(&fresh)?;
+    }
+    done.map(|()| fresh)
+}
+
+/// Give a file of the package the version of the system. The old version goes
+/// to the backup that is returned, next to the file in the system.
+pub fn renew(source: &Path, target: &Path, undo: &mut Undo) -> Result<PathBuf, String> {
+    let backup = next_backup(target);
+    copy_in(source, &backup, undo)?;
+    // The only copy of the old version soon.
+    sync_copy(&backup, backup.parent().ok_or("no parent folder")?)?;
+    let fresh = fresh_copy(target, source)?;
+    let done = match same(source, &backup) {
+        Ok(true) => fs::rename(&fresh, source).map_err(|e| at(source, e)),
+        Ok(false) => Err("it changed while it was copied".into()),
+        Err(why) => Err(why),
+    };
+    if done.is_err() {
+        remove(&fresh)?;
+    } else {
+        undo.replaced = Some((backup.clone(), source.to_path_buf()));
+    }
+    done.map(|()| backup)
+}
+
+/// Copy to a free name, and remember it for undo.
 pub fn copy_in(from: &Path, to: &Path, undo: &mut Undo) -> Result<(), String> {
     if exists(to) {
         return Err(format!("{} already exists", show(to)));
@@ -601,6 +646,24 @@ pub fn copy_in(from: &Path, to: &Path, undo: &mut Undo) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn a_new_version_in_the_package_can_be_undone() {
+        let dir = temp("renew");
+        let (source, target) = (dir.join("source"), dir.join("target"));
+        fs::write(&source, "old").unwrap();
+        fs::write(&target, "newer").unwrap();
+        let mut undo = Undo::default();
+        let backup = renew(&source, &target, &mut undo).unwrap();
+        assert_eq!(fs::read(&source).unwrap(), b"newer");
+        assert_eq!(fs::read(&backup).unwrap(), b"old");
+
+        assert_eq!(undo.run(), Ok(()));
+        assert_eq!(fs::read(&source).unwrap(), b"old");
+        assert_eq!(fs::read(&target).unwrap(), b"newer");
+        assert_eq!(entries(&dir).unwrap().len(), 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_disk_without_a_full_sync_is_no_failure() {

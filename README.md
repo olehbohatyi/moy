@@ -139,16 +139,22 @@ These stay where they are: what is in `.moyignore`, links and a nested `.git`. I
 
 ```
 ~/.zshrc already exists
-[b] back   [s] skip
+[d] diff   [t] take   [b] back   [s] skip
 ```
 
 | Answer | Meaning |
 |---|---|
 | `okay` | yes |
 | `skip` | leave it alone |
-| `back` | rename the old one to `.back`, then attach |
+| `diff` | show the first 10 changed lines, then ask again: `dots` is the file in the package, `home` the one in your home folder |
+| `take` | the file in your home folder is the right one: put it into the package, and keep the old version of the package as `.back` |
+| `back` | the file in the package is the right one: rename the other one to `.back`, then attach |
 | `undo` | bring back a `.back`, or put things back after a failure |
 | `redo` | try again after a failure |
+
+`diff` and `take` are only there for two files, not for a link to somewhere else.
+
+Some programs save by writing a new file, and your link is gone then. `take` brings the newer config into the package and links it again.
 
 The first letter is enough. Enter is always the safe answer. Without a terminal to ask in, `moy` takes the safe answer too. Set `MOY_STDIN=1` to feed the answers from a script.
 
@@ -164,7 +170,7 @@ linux = ["aerospace"]
 
 ## Good to know
 
-- Your files are not lost: what is in the way becomes `.back`. Only something identical to the file in the package is replaced without a question.
+- Your files are not lost: what is in the way becomes `.back`, always in your home folder. Only something identical to the file in the package is replaced without a question.
 - After `moy d` your configs stay in the dotfiles folder. Unless `undo` brings back a `.back`, a program has no config until you attach it again.
 - `moy` finds your dotfiles folder through the link `~/.config/moy/moy.toml`. Edit the file in `~/.dotfiles`: an editor that replaces files would replace the link.
 - `.gitignore` is only for git. `moy` does not read it and never links it. For rules of your own that count everywhere, use `~/.config/git/ignore`: git reads it by default, and `moy` links it like any config.

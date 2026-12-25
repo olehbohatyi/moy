@@ -128,6 +128,22 @@ impl Ui {
         ));
     }
 
+    /// One line of a difference: `+` or `-`, a label, and the text with the
+    /// change in the middle, which stands out.
+    pub fn change(&self, sign: char, label: &str, parts: [&str; 3]) {
+        let (color, strong, end) = match sign {
+            _ if !self.color => ("", "", ""),
+            '+' => ("\x1b[32m", "\x1b[7m", "\x1b[0m"),
+            _ => ("\x1b[31m", "\x1b[7m", "\x1b[0m"),
+        };
+        let [a, b, c] = parts.map(|text| escape(text, |c| c == '\t'));
+        let b = match b.is_empty() {
+            true => b,
+            false => format!("{strong}{b}{end}{color}"),
+        };
+        raw(&format!("{color}{sign} {label}{a}{b}{c}{end}\n"));
+    }
+
     pub fn can_ask(&self) -> bool {
         self.can_ask && !self.dry
     }
