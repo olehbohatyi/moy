@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 const LISTED: usize = 20;
 
 const HINT: &str = "run moy c in your dotfiles folder, or moy c [path]";
+const NO_CONFIG: &str = "moy has no config yet";
+const USUAL: &str = ".dotfiles";
 const NO_CHANGE: &str = "\nnothing changed yet";
 
 struct Run<'a> {
@@ -25,8 +27,13 @@ struct Run<'a> {
 
 // --------------------------------------------------------------------- help
 
-pub fn help(ui: &Ui) -> Result<Outcome, String> {
-    let repo = open(ui)?;
+/// Alone, `moy` also offers ~/.dotfiles on the first run. `--help` never asks.
+pub fn help(ui: &Ui, offers: bool) -> Result<Outcome, String> {
+    let repo = match Repo::configured(ui) {
+        None if offers => offer(ui)?,
+        found => found,
+    };
+    let folder = repo.map_or("not set yet".into(), |repo| ui.show(&repo.root));
     ui.say(&format!(
         "stable: moy @ {}\n\
          folder: {}\n\
@@ -38,7 +45,7 @@ pub fn help(ui: &Ui) -> Result<Outcome, String> {
          \n\
          moy a / d --dry-run",
         env!("CARGO_PKG_VERSION"),
-        ui.show(&repo.root)
+        folder
     ));
     Ok(Outcome::Good)
 }
@@ -50,20 +57,31 @@ fn open(ui: &Ui) -> Result<Repo, String> {
     if let Some(repo) = Repo::configured(ui) {
         return Ok(repo);
     }
-    let usual = ui.home.join(".dotfiles");
-    if !usual.is_dir() {
+    if !ui.home.join(USUAL).is_dir() {
         return Err(format!("there is no ~/.dotfiles\n{HINT}"));
     }
-    if !ui.can_ask() {
-        return Err(format!("moy has no config yet\n{HINT}"));
+    let repo = offer(ui)?.ok_or(format!("{NO_CONFIG}\n{HINT}"))?;
+    ui.say("");
+    Ok(repo)
+}
+
+/// Ask to use ~/.dotfiles. None if it is not there, or not wanted.
+fn offer(ui: &Ui) -> Result<Option<Repo>, String> {
+    let usual = ui.home.join(USUAL);
+    if !usual.is_dir() || !ui.can_ask() {
+        return Ok(None);
     }
     ui.say("config ~/.dotfiles?");
     if ui.ask(&["okay", "skip"], "skip") == "skip" {
-        return Err(HINT.into());
+        return Ok(None);
     }
     configure(ui, Repo::choose(ui, &usual)?)?;
-    ui.say("");
-    Repo::configured(ui).ok_or_else(|| "moy has no config yet".into())
+    Repo::configured(ui).map(Some).ok_or(NO_CONFIG.into())
+}
+
+/// Without a config there is nothing to detach, so nothing is offered either.
+fn configured(ui: &Ui) -> Result<Repo, String> {
+    Repo::configured(ui).ok_or(format!("{NO_CONFIG}\n{HINT}"))
 }
 
 /// `moy c [path]`
@@ -139,7 +157,7 @@ fn configure(ui: &Ui, repo: Repo) -> Result<Outcome, String> {
                 .map_err(|e| format!("{}: {}", ui.show(&file), reason(&e)))?;
         }
         let package = run.repo.package(ui, "moy")?;
-        if !run.warn_stray(&package) {
+        if !run.warn_bad(&package) {
             for link in &package.links {
                 run.attach_listed("moy", link);
             }
@@ -159,11 +177,11 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
     let packages = repo.packages(ui)?;
     let mut run = Run::new(ui, repo, &packages);
     let mut shown = Vec::new();
+    // In any case, like the names of packages in the other commands.
+    let wanted = name.unwrap_or_default().to_lowercase();
+    let has_name = |text: &str| text.to_lowercase().contains(&wanted);
     for package in &packages {
-        let matches = |l: &Link| match name {
-            Some(n) => package.name.contains(n) || l.rel.to_string_lossy().contains(n),
-            None => true,
-        };
+        let matches = |l: &Link| has_name(&package.name) || has_name(&l.rel.to_string_lossy());
         let skip = skipped.contains(&package.name);
         let mut rows = Vec::new();
         for link in package.links.iter().filter(|l| matches(l)) {
@@ -175,17 +193,16 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
                 rows.push((link, state));
             }
         }
-        let stray =
-            !skip && package.stray.is_some() && name.is_none_or(|n| package.name.contains(n));
-        if stray || !rows.is_empty() {
-            shown.push((package, rows, stray));
+        let bad = !skip && package.bad.is_some() && has_name(&package.name);
+        if bad || !rows.is_empty() {
+            shown.push((package, rows, bad));
         }
     }
     run.fit(shown.iter().map(|(package, _, _)| &*package.name));
-    for (package, rows, stray) in &shown {
+    for (package, rows, bad) in &shown {
         run.rows(&package.name, rows);
-        if *stray {
-            run.warn_stray(package);
+        if *bad {
+            run.warn_bad(package);
         }
     }
     match name {
@@ -232,7 +249,7 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
     let mut stuck = false;
     let mut shown = Vec::new();
     for package in &packages {
-        if run.warn_stray(package) {
+        if run.warn_bad(package) {
             stuck = true;
             continue;
         }
@@ -317,7 +334,10 @@ pub fn attach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
         return Err(format!("{name} is skipped on {os} in moy.toml"));
     }
     let mut run = Run::new(ui, repo, std::slice::from_ref(&package));
-    if !run.warn_stray(&package) {
+    if !run.warn_bad(&package) {
+        if run.all_left(&package) {
+            ui.say("nothing to link now");
+        }
         for link in &package.links {
             run.attach_listed(name, link);
         }
@@ -335,8 +355,10 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     }
     let path = repo::expand(ui, path)?;
     let rel = repo::below_home(ui, &path)
-        .filter(|r| !r.as_os_str().is_empty())
         .ok_or_else(|| format!("{} is not inside your home folder", ui.show(&path)))?;
+    if rel.as_os_str().is_empty() {
+        return Err("~ is your home folder, choose something inside it".into());
+    }
     let shown = ui.show(&ui.home.join(&rel));
     if repo::is_shared(&rel) {
         return Err(format!(
@@ -353,11 +375,8 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
     let mut package = Package::empty(name);
     if repo.root.join(name).is_dir() {
         package = repo.package(ui, name)?;
-        if let Some(stray) = package.stray {
-            return Err(format!(
-                "{} is a link, the dotfiles folder holds only files",
-                ui.show(&stray)
-            ));
+        if let Some(why) = package.bad {
+            return Err(why);
         }
     }
     let link = repo.link(ui, name, &rel);
@@ -484,7 +503,7 @@ fn check_can_take(ui: &Ui, link: &Link) -> Result<(), String> {
 // ------------------------------------------------------------------- detach
 
 pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
-    let repo = open(ui)?;
+    let repo = configured(ui)?;
     // moy itself is last: its link remembers where the folder is.
     let packages: Vec<Package> = repo
         .packages(ui)?
@@ -494,7 +513,13 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
     let mut run = Run::new(ui, repo, &packages);
     let mut open: Vec<(&Package, &Link)> = Vec::new();
     let mut shown = Vec::new();
+    let mut unread = false;
     for package in &packages {
+        // moy does not know its links, so they stay.
+        if package.unread {
+            ui.say(package.bad.as_deref().unwrap_or_default());
+            unread = true;
+        }
         for link in &package.links {
             let state = run.repo.state(ui, link);
             match state {
@@ -517,7 +542,7 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
         }
     }
     // Conflicts are not ours, so they do not count here.
-    run.worst = Outcome::Good;
+    run.worst = if unread { Outcome::Left } else { Outcome::Good };
     if !ui.dry {
         ui.say("\ndetach all and moy?\nyour files are safe\nmoy will start anew");
         if ui.ask(&["okay", "skip"], "skip") == "skip" {
@@ -534,10 +559,13 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
 }
 
 pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
-    let repo = open(ui)?;
+    let repo = configured(ui)?;
     let name = &*repo.real_name(name);
     let package = repo.placed(ui, known(ui, &repo, name)?);
     let mut run = Run::new(ui, repo, std::slice::from_ref(&package));
+    if run.all_left(&package) {
+        ui.say("nothing is attached");
+    }
     for link in &package.links {
         if !is_left(link, &run.repo.state(ui, link)) {
             run.detach_link(name, link);
@@ -553,7 +581,7 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
 
 /// `moy d [name] [file]`
 pub fn detach_file(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
-    let repo = open(ui)?;
+    let repo = configured(ui)?;
     let name = &*repo.real_name(name);
     let package = known(ui, &repo, name)?;
     let path = repo::expand(ui, path)?;
@@ -713,6 +741,12 @@ impl<'a> Run<'a> {
         self.row(package, link, &state);
     }
 
+    /// Without files, or all of them are in .moyignore.
+    fn all_left(&self, package: &Package) -> bool {
+        let mut links = package.links.iter();
+        links.all(|l| is_left(l, &self.repo.state(self.ui, l)))
+    }
+
     /// One line of a dry run.
     fn plan(&self, word: &str, package: &str, link: &Link) {
         let path = self.ui.show(&link.target);
@@ -724,15 +758,13 @@ impl<'a> Run<'a> {
         self.ui.say(&format!("{:1$}{text}", "", self.width + 12));
     }
 
-    fn warn_stray(&mut self, package: &Package) -> bool {
-        let Some(stray) = &package.stray else {
+    /// A package that cannot be attached as it is.
+    fn warn_bad(&mut self, package: &Package) -> bool {
+        let Some(why) = &package.bad else {
             return false;
         };
-        self.ui.say(&format!(
-            "{} cannot be attached, {} is a link, the dotfiles folder holds only files",
-            plain(&package.name),
-            self.ui.show(stray)
-        ));
+        let name = plain(&package.name);
+        self.ui.say(&format!("{name} cannot be attached, {why}"));
         self.note(Outcome::Left);
         true
     }

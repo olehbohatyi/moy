@@ -40,10 +40,12 @@ fn main() -> ExitCode {
 
 fn run(args: Vec<OsString>) -> Result<Outcome, String> {
     let mut dry = false;
+    let mut help = false;
     let mut words: Vec<OsString> = Vec::new();
     for arg in args {
         match arg.to_str() {
             Some("--dry-run") => dry = true,
+            Some("--help" | "-h") => help = true,
             Some(s) if s.starts_with('-') => {
                 return Err(format!(
                     "unknown option {}, run moy for help",
@@ -54,10 +56,13 @@ fn run(args: Vec<OsString>) -> Result<Outcome, String> {
         }
     }
     let ui = term::Ui::new(dry)?;
+    if help {
+        return cmds::help(&ui, false);
+    }
 
     let mut words = words.into_iter();
     let Some(command) = words.next() else {
-        return cmds::help(&ui);
+        return cmds::help(&ui, true);
     };
     let (first, second) = (words.next(), words.next());
     let too_many = || Err("too many arguments, run moy for help".to_string());

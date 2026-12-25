@@ -180,7 +180,7 @@ fn first_run() {
     // Whatever the command, moy offers ~/.dotfiles.
     let home = Home::fresh(&[("zsh/.zshrc", "z")]);
     let before = home.snapshot();
-    for args in ["", "a", "s", "d", "a zsh"] {
+    for args in ["a", "s", "a zsh"] {
         let ran = home.answer(args, "\n");
         assert_eq!(ran.code, 1);
         has(&ran, "config ~/.dotfiles? [o] okay [s] skip");
@@ -188,6 +188,19 @@ fn first_run() {
         assert_eq!(home.moy(args).code, 1);
         assert_eq!(home.snapshot(), before, "{args}");
     }
+    // Alone, moy shows the help in any case. Where there is nothing to detach,
+    // and for the help itself, it does not ask.
+    let ran = home.answer("", "\n");
+    has(&ran, "config ~/.dotfiles? [o] okay [s] skip");
+    has(&ran, "folder: not set yet moy a [name] attach");
+    assert_eq!(ran.code, 0);
+    for (args, code) in [("--help", 0), ("-h", 0), ("d", 1), ("d zsh", 1)] {
+        let ran = home.answer(args, "o\n");
+        assert_eq!(ran.code, code, "{args}");
+        assert!(!ran.out.contains("okay"), "{args} {}", ran.out);
+    }
+    has(&home.moy("d"), "moy has no config yet run moy c");
+    assert_eq!(home.snapshot(), before);
     // After okay the command goes on.
     let ran = home.answer("s", "o\n");
     has(&ran, "zsh detached ~/.zshrc");
@@ -200,6 +213,9 @@ fn first_run() {
     let ran = home.answer("s", "o\n");
     assert_eq!(ran.code, 1);
     has(&ran, "there is no ~/.dotfiles");
+    let ran = home.answer("", "o\n");
+    assert_eq!(ran.code, 0);
+    has(&ran, "folder: not set yet");
 }
 
 #[test]
@@ -747,7 +763,7 @@ fn refuses_to_take() {
         ("a x ~/.link", "is a link"),
         ("a x ~/.nothing", "does not exist"),
         ("a x /etc/hosts", "not inside your home"),
-        ("a x ~", "not inside your home"),
+        ("a x ~", "~ is your home folder"),
         ("a x ~/.dotfiles", "your dotfiles folder is inside it"),
         ("a x ~/.dotfiles/zsh/.zshrc", ""),
         ("a .x ~/.has", "cannot be a package name"),
@@ -1494,7 +1510,7 @@ fn detach_everything() {
         assert!(!home.exists(path), "{path}");
     }
     assert_eq!(home.read(".dotfiles/nvim/.config/nvim/init.lua"), "n");
-    has(&home.moy(""), "moy has no config yet");
+    has(&home.moy(""), "folder: not set yet");
 }
 
 // --------------------------------------------------------------- dead links
@@ -2273,6 +2289,60 @@ fn failure_reports_and_leaves_everything() {
 }
 
 #[test]
+fn a_folder_that_cannot_be_read_stops_only_its_package() {
+    let home = Home::with(&[("abc/.abc/x", "x"), ("zsh/.zshrc", "z")]);
+    assert_eq!(home.all("").code, 0);
+    let set = |mode| {
+        let folder = home.at(".dotfiles/abc/.abc");
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    set(0o000);
+    // Root ignores rights, then there is nothing to test.
+    if fs::read_dir(home.at(".dotfiles/abc/.abc")).is_ok() {
+        return;
+    }
+    let ran = home.moy("s");
+    has(
+        &ran,
+        "abc cannot be attached, ~/.dotfiles/abc/.abc: permission denied",
+    );
+    assert!(!ran.out.contains("os error"), "{}", ran.out);
+    has(&ran, "zsh attached ~/.zshrc");
+    assert_eq!(ran.code, 2);
+    fs::remove_file(home.at(".zshrc")).unwrap();
+    let ran = home.all("");
+    has(&ran, "zsh attached ~/.zshrc");
+    assert_eq!(ran.code, 2);
+    assert_eq!(home.moy("a abc").code, 1);
+
+    let ran = home.answer("d", "okay\n");
+    has(&ran, "~/.dotfiles/abc/.abc: permission denied");
+    assert_eq!(ran.code, 2);
+    assert!(!home.exists(".zshrc") && home.is_link(".abc/x"));
+    set(0o755);
+}
+
+#[test]
+fn status_finds_names_in_any_case() {
+    let home = Home::with(&[("zsh/.zshrc", "z"), ("abc/.Abc", "a")]);
+    has(&home.moy("s ZSH"), "zsh detached ~/.zshrc");
+    has(&home.moy("s zShRc"), "zsh detached ~/.zshrc");
+    assert_eq!(home.moy("s nope").code, 1);
+}
+
+#[test]
+fn a_package_with_nothing_to_do_says_so() {
+    let home = Home::with(&[("abc/.moyignore", "x\n"), ("abc/x", "x")]);
+    fs::create_dir(home.at(".dotfiles/empty")).unwrap();
+    for name in ["abc", "empty"] {
+        let ran = home.moy(&format!("a {name}"));
+        assert_eq!((ran.code, ran.out.trim()), (0, "nothing to link now"));
+        let ran = home.moy(&format!("d {name}"));
+        assert_eq!((ran.code, ran.out.trim()), (0, "nothing is attached"));
+    }
+}
+
+#[test]
 fn wrong_use() {
     let home = Home::with(&[]);
     for args in [
@@ -2282,7 +2352,6 @@ fn wrong_use() {
         "s a b",
         "d a b",
         "c a b",
-        "--help",
         "--version",
         "a -n",
     ] {
