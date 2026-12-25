@@ -818,6 +818,131 @@ fn an_old_folder_link_opens_without_what_is_ignored() {
     assert_eq!(home.read(".dotfiles/amm/.ammonite/history"), "h");
 }
 
+// ---------------------------------------------------- upper and lower case
+
+/// macOS usually finds a file in any case. Then this is a home folder with
+/// ~/.zshrc and ~/.config/abc/a, and with a package zsh.
+fn any_case() -> Option<Home> {
+    let home = Home::with(&[("zsh/.zprofile", "p")]);
+    home.write(".zshrc", "z");
+    home.write(".config/abc/a", "one");
+    home.exists(".ZSHRC").then_some(home)
+}
+
+/// The names in a folder as they are on the disk.
+fn names(folder: PathBuf) -> Vec<String> {
+    let all = fs::read_dir(folder).unwrap();
+    let mut all: Vec<String> = all
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_file_keeps_the_name_it_has_on_the_disk() {
+    let Some(home) = any_case() else { return };
+    let ran = home.moy("a zsh ~/.ZSHRC");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "zsh attached ~/.zshrc");
+    assert!(names(home.at("")).contains(&".zshrc".into()));
+    assert_eq!(names(home.at(".dotfiles/zsh")), [".zprofile", ".zshrc"]);
+
+    // The folders above too, and a folder that is moved in.
+    let ran = home.moy("a abc ~/.CONFIG/Abc/A");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(names(home.at(".dotfiles/abc")), [".config"]);
+    assert_eq!(names(home.at(".dotfiles/abc/.config")), ["abc"]);
+    assert_eq!(names(home.at(".dotfiles/abc/.config/abc")), ["a"]);
+    home.write(".config/abc/b", "two");
+    let ran = home.answer("a abc ~/.config/ABC", "okay\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(names(home.at(".dotfiles/abc/.config/abc")), ["a", "b"]);
+}
+
+#[test]
+fn a_shared_folder_is_known_in_any_case() {
+    let Some(home) = any_case() else { return };
+    let ran = home.moy("a abc ~/.CONFIG");
+    assert_eq!(ran.code, 1);
+    has(&ran, "~/.config is shared by many programs");
+
+    // Not with `home.moy`: these messages have names in capital letters.
+    let refused = |package: &str, path: &str| {
+        let ran = Command::new(env!("CARGO_BIN_EXE_moy"))
+            .args(["a", package, path])
+            .env("HOME", home.at(""))
+            .env_remove("MOY_LIST")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&ran.stdout) + String::from_utf8_lossy(&ran.stderr);
+        assert!(
+            text.contains("is shared by many programs"),
+            "{path}: {text}"
+        );
+        assert_eq!(ran.status.code(), Some(1), "{path}: {text}");
+    };
+    // Only the package has it, like on a new computer.
+    home.write(".dotfiles/ssh/.ssh/config", "x");
+    refused("ssh", &home.at(".SSH").display().to_string());
+    assert!(!home.exists(".ssh"));
+    // The disk itself has it in an unusual case.
+    home.write(".GNUPG/a", "x");
+    refused("abc", &home.at(".gnupg").display().to_string());
+    refused("abc", &home.at(".GNUPG").display().to_string());
+    assert!(!home.is_link(".GNUPG/a"));
+}
+
+#[test]
+fn a_file_of_a_package_is_found_in_any_case() {
+    let Some(home) = any_case() else { return };
+    assert_eq!(home.moy("a zsh ~/.ZPROFILE").code, 0);
+    assert!(names(home.at("")).contains(&".zprofile".into()));
+    let ran = home.moy("d zsh ~/.Zprofile");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(!home.exists(".zprofile"));
+}
+
+#[test]
+fn the_home_folder_is_known_in_any_case() {
+    let Some(home) = any_case() else { return };
+    let typed = home.at(".zshrc").display().to_string().to_uppercase();
+    let ran = home.moy(&format!("a zsh {typed}"));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "zsh attached ~/.zshrc");
+    assert_eq!(names(home.at(".dotfiles/zsh")), [".zprofile", ".zshrc"]);
+}
+
+/// One letter, written as one character or as two. macOS takes both for the
+/// same name.
+#[test]
+fn a_letter_with_two_forms_keeps_the_one_on_the_disk() {
+    let (one, two) = ("\u{439}", "\u{438}\u{306}");
+    let home = Home::with(&[]);
+    home.write(&format!(".{one}"), "x");
+    if !home.exists(&format!(".{two}")) {
+        return;
+    }
+    let ran = home.moy(&format!("a abc ~/.{two}"));
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert_eq!(names(home.at(".dotfiles/abc")), [format!(".{one}")]);
+}
+
+#[test]
+fn a_package_is_found_in_any_case() {
+    let Some(home) = any_case() else { return };
+    let ran = home.moy("a ZSH ~/.zshrc");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(names(home.at(".dotfiles")).contains(&"zsh".into()));
+    let to = fs::read_link(home.at(".zshrc")).unwrap();
+    assert_eq!(to, home.at(".dotfiles/zsh/.zshrc"));
+    assert_eq!(home.moy("a Zsh").code, 0);
+    let ran = home.moy("d ZSH");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(!home.exists(".zshrc"));
+}
+
 // ------------------------------------------------- folders linked as a whole
 
 #[test]
