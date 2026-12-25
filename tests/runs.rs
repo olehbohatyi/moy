@@ -761,6 +761,17 @@ fn refuses_to_take() {
 }
 
 #[test]
+fn a_pipe_cannot_be_taken() {
+    let home = Home::with(&[]);
+    let made = Command::new("mkfifo").arg(home.at(".pipe")).status();
+    assert!(made.unwrap().success());
+    let ran = home.moy("a x ~/.pipe");
+    assert_eq!(ran.code, 1, "{}", ran.out);
+    has(&ran, "~/.pipe is not a plain file");
+    assert!(!home.exists(".dotfiles/x"));
+}
+
+#[test]
 fn takes_one_more_file() {
     let home = Home::with(&[("amm/.ammonite/a.sc", "a")]);
     home.all("");
