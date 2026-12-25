@@ -63,7 +63,9 @@ fn open(ui: &Ui) -> Result<Repo, String> {
     if !ui.home.join(USUAL).is_dir() {
         return Err(format!("there is no ~/.dotfiles\n{HINT}"));
     }
-    offer(ui)?.0.ok_or(format!("{NO_CONFIG}\n{HINT}"))
+    // The hint also tells `each` that there is no use in the next path.
+    let (repo, _) = offer(ui).map_err(|why| format!("{why}\n{HINT}"))?;
+    repo.ok_or(format!("{NO_CONFIG}\n{HINT}"))
 }
 
 /// Ask to use ~/.dotfiles. No folder if it is not there, or not wanted.

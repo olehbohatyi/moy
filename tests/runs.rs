@@ -823,6 +823,11 @@ fn takes_several_files() {
     let ran = home.answer("a abc ~/.a ~/.b", "s\ns\n");
     assert_eq!(ran.out.matches("config ~/.dotfiles?").count(), 1);
     assert_eq!(ran.code, 1);
+    // Also if it cannot be done.
+    fs::set_permissions(home.at(".dotfiles"), fs::Permissions::from_mode(0o500)).unwrap();
+    let ran = home.answer("a abc ~/.a ~/.b", "o\no\n");
+    fs::set_permissions(home.at(".dotfiles"), fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(ran.out.matches("config ~/.dotfiles?").count(), 1);
     // A path that is wrong in itself does not hide the question.
     let ran = home.answer("a abc /etc/hosts ~/.a", "o\n");
     assert_eq!(ran.code, 1);
