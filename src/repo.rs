@@ -97,9 +97,11 @@ pub enum State {
     /// A folder above is linked as a whole, by moy 0.1.0 or GNU Stow. Attach
     /// makes it a normal folder with a link for each file.
     Folded(Link),
-    /// Our own link, but the file it leads to is gone from the dotfiles folder,
-    /// or the whole folder has moved.
+    /// Our own link, but the file it leads to is gone from the dotfiles folder.
     Orphaned(PathBuf),
+    /// Our own link, but the whole dotfiles folder has moved, and the package has
+    /// the file at its new place. Attach renews it in any case.
+    Moved(PathBuf),
     /// A link to somewhere else.
     Foreign(PathBuf),
     /// Nothing moy can solve; the reason.
@@ -234,6 +236,15 @@ impl Repo {
         for link in unwanted {
             let mut gone = match self.state(ui, &link) {
                 State::Orphaned(_) => link,
+                // Attached before the dotfiles folder has moved: stays attached.
+                State::Moved(_) => {
+                    package.add(link);
+                    continue;
+                }
+                State::Folded(folder) if self.moved(&folder.target, &folder.source).is_some() => {
+                    package.add(link);
+                    continue;
+                }
                 State::Folded(folder) if !folder.target.exists() => folder,
                 _ if skip => continue,
                 _ => {
@@ -312,7 +323,11 @@ impl Repo {
         let to = dead_link(target)?;
         let ours = source.strip_prefix(&self.root).ok()?;
         let old = to.ancestors().nth(ours.components().count())?;
-        (to.ends_with(ours) && is_gone(old)).then_some(to)
+        // A disk that is not there now: its files are not gone.
+        let volume = |rest: &Path| Some(Path::new("/Volumes").join(rest.iter().next()?));
+        let away = old.strip_prefix("/Volumes").ok().and_then(volume);
+        let away = away.is_some_and(|volume| is_gone(&volume));
+        (to.ends_with(ours) && is_gone(old) && !away).then_some(to)
     }
 
     pub fn package(&self, ui: &Ui, name: &str) -> Result<Package, String> {
@@ -552,7 +567,7 @@ impl Repo {
             if disk::exists(&link.source)
                 && let Some(source) = self.moved(&link.target, &link.source)
             {
-                return State::Orphaned(source);
+                return State::Moved(source);
             }
             return match fs::read_link(&link.target) {
                 Ok(to) => State::Foreign(link.target.parent().unwrap_or(above).join(to)),

@@ -113,13 +113,15 @@ Every folder in the root is a package, except names that start with a dot. Files
 
 `moy` is configured when `~/.config/moy/moy.toml` leads to `<folder>/moy/.config/moy/moy.toml`. That link also tells where the folder is; the path is written nowhere.
 
-Without it, any command is a first run:
+Without it, `moy`, `moy a` and `moy s` are a first run:
 
-| Situation | `moy` |
-|---|---|
-| `~/.dotfiles` exists | asks `config ~/.dotfiles?`; after `okay` the command goes on |
-| it does not exist | says so and points to `moy c` |
-| dry run, or nobody to ask | points to `moy c` |
+| Situation | `moy a`, `moy s` | `moy` |
+|---|---|---|
+| `~/.dotfiles` exists | ask `config ~/.dotfiles?`; after `okay` the command goes on | the same, then the help |
+| it does not exist | say so and point to `moy c` | the help, with `folder: not set yet` |
+| dry run, or nobody to ask | point to `moy c` | the help, with `folder: not set yet` |
+
+`moy d` never asks and points to `moy c`. `moy --help` never asks and shows the help.
 
 No other folder name is looked for.
 
@@ -159,7 +161,7 @@ Status compares contents to find what is identical.
 
 To find orphaned links, `moy` looks into the home folder and into each folder there that a package has too, not deeper and nowhere else. A link counts if it leads to `<folder>/<package>/<the same path>`, as `moy` and GNU Stow make it, and nothing is there any more. Any other link is left alone, and so is a link to a file that just cannot be read.
 
-After the dotfiles folder has moved, all links lead to `<old folder>/<package>/<the same path>`. Such a link is ours if the old folder is gone and this package still has the file.
+After the dotfiles folder has moved, all links lead to `<old folder>/<package>/<the same path>`. Such a link is ours if the old folder is gone and this package still has the file. A folder on a disk in `/Volumes` that is not there now is not gone.
 
 A folder that is still linked as a whole is one line:
 
@@ -194,6 +196,7 @@ Then, or directly with a name:
 | nothing | create the link, and missing parent folders |
 | the right link | nothing |
 | an orphaned link | remove it, and folders that are empty then; if another package has the file now, link to that one |
+| a link into the old place of a dotfiles folder that has moved | renew it, also if the file is in `.moyignore` or its package in `[skip]`: it was attached |
 | identical file | replace by the link, without a question |
 | a folder above is linked as a whole into the package, by 0.1.0 or GNU Stow | make it a normal folder with a link for each file, without a question |
 | a folder above is a foreign link | show as conflict, change nothing |
@@ -227,12 +230,13 @@ moy will start anew
 [o] okay   [s] skip
 ```
 
-- Only links that lead into the dotfiles folder are removed, orphaned ones too. Anything else is left alone.
+- Only links that lead into the dotfiles folder are removed, orphaned ones too, also after the folder has moved. Anything else is left alone.
 - `moy d [name] [path]` does the same for one file. The next `moy a` links it again, unless it is in `.moyignore`.
 - Folders that are empty afterwards are removed, except those of many programs in 7.2.
 - The files stay in the dotfiles folder. Unless `undo` brings back a backup, a program has no config until the next attach.
 - If a backup exists, `moy` asks `diff`, `undo` or `skip`. `undo` brings back the newest one. After `take` that is the old version of the package. `moy` does not remember where a backup is from, but `diff` shows how it differs from the package: `dots` and `back`. This also works later, when the link is already gone.
 - `moy` itself goes last. The next run is a first run.
+- If a package cannot be read, its links are not known and stay. `moy` stays too, and asks `detach all but moy?`. Run `moy d` again when the package can be read.
 
 ### 8.5 Dry run
 
@@ -322,6 +326,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 ## 10. Known limits
 
 - If a whole folder or package is deleted while attached, and no other package has that folder, its orphaned links are not found. `moy d [name]` before deleting avoids that.
+- A link to a file that was deleted before the dotfiles folder has moved is not found any more.
 - A new file next to a config is not in the dotfiles folder until `moy a [name] [path]`.
 - A program that saves by replacing a file replaces the link too. Status then shows a conflict. If it happens to `moy.toml`, `moy` starts anew; `take` puts the edited file into the package.
 - When a folder link becomes a folder, everything in the package gets a link, also a cache that a program has written there.

@@ -36,6 +36,7 @@ pub fn help(ui: &Ui, offers: bool) -> Result<Outcome, String> {
         None if offers => offer(ui)?,
         found => found,
     };
+    let left = repo.is_none() && offers && can_offer(ui);
     let folder = repo.map_or("not set yet".into(), |repo| ui.show(&repo.root));
     ui.say(&format!(
         "stable: moy @ {}\n\
@@ -50,7 +51,7 @@ pub fn help(ui: &Ui, offers: bool) -> Result<Outcome, String> {
         env!("CARGO_PKG_VERSION"),
         folder
     ));
-    Ok(Outcome::Good)
+    Ok(if left { Outcome::Left } else { Outcome::Good })
 }
 
 // ------------------------------------------------------------------- config
@@ -63,23 +64,26 @@ fn open(ui: &Ui) -> Result<Repo, String> {
     if !ui.home.join(USUAL).is_dir() {
         return Err(format!("there is no ~/.dotfiles\n{HINT}"));
     }
-    let repo = offer(ui)?.ok_or(format!("{NO_CONFIG}\n{HINT}"))?;
-    ui.say("");
-    Ok(repo)
+    offer(ui)?.ok_or(format!("{NO_CONFIG}\n{HINT}"))
+}
+
+fn can_offer(ui: &Ui) -> bool {
+    ui.can_ask() && ui.home.join(USUAL).is_dir()
 }
 
 /// Ask to use ~/.dotfiles. None if it is not there, or not wanted.
 fn offer(ui: &Ui) -> Result<Option<Repo>, String> {
-    let usual = ui.home.join(USUAL);
-    if !usual.is_dir() || !ui.can_ask() {
+    if !can_offer(ui) {
         return Ok(None);
     }
     ui.say("config ~/.dotfiles?");
     if ui.ask(&["okay", "skip"], "skip") == "skip" {
         return Ok(None);
     }
-    configure(ui, Repo::choose(ui, &usual)?)?;
-    Repo::configured(ui).map(Some).ok_or(NO_CONFIG.into())
+    configure(ui, Repo::choose(ui, &ui.home.join(USUAL))?)?;
+    ui.say("");
+    // Still none if another moy.toml is in the way and stays.
+    Ok(Repo::configured(ui))
 }
 
 /// Without a config there is nothing to detach, so nothing is offered either.
@@ -270,7 +274,7 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
         for (link, state) in rows {
             match state {
                 State::Attached { .. } => {}
-                _ if link.ignored && !matches!(state, State::Orphaned(_)) => {}
+                _ if link.ignored && !matches!(state, State::Orphaned(_) | State::Moved(_)) => {}
                 State::Blocked(_) => blocked.push((package, link)),
                 _ => {
                     if let State::Folded(folder) = state {
@@ -547,9 +551,10 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
     let mut shown = Vec::new();
     let mut unread = false;
     for package in &packages {
-        // moy does not know its links, so they stay.
-        if package.unread {
-            ui.say(package.bad.as_deref().unwrap_or_default());
+        // moy does not know its links, so they stay. And so does moy, which is
+        // last: it is needed to detach them later.
+        if let Some(why) = package.bad.as_ref().filter(|_| package.unread) {
+            ui.say(&format!("cannot detach {}\n{why}", plain(&package.name)));
             unread = true;
         }
         for link in &package.links {
@@ -559,7 +564,10 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
                 // One dead folder link may be in the way of two packages.
                 State::Orphaned(_) if open.iter().any(|(_, l)| l.target == link.target) => continue,
                 _ if is_left(link, &state) || is_identical(link, &state) => continue,
-                State::Attached { own: true } | State::Orphaned(_) => open.push((package, link)),
+                _ if unread && package.name == "moy" => {}
+                State::Attached { own: true } | State::Orphaned(_) | State::Moved(_) => {
+                    open.push((package, link))
+                }
                 // Only shown, and a dry run does not even do that.
                 _ if ui.dry => continue,
                 _ => {}
@@ -576,7 +584,10 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
     // Conflicts are not ours, so they do not count here.
     run.worst = if unread { Outcome::Left } else { Outcome::Good };
     if !ui.dry {
-        ui.say("\ndetach all and moy?\nyour files are safe\nmoy will start anew");
+        ui.say(match unread {
+            true => "\ndetach all but moy?\nyour files are safe",
+            false => "\ndetach all and moy?\nyour files are safe\nmoy will start anew",
+        });
         if ui.ask(&["okay", "skip"], "skip") == "skip" {
             return Ok(Outcome::Left);
         }
@@ -595,7 +606,11 @@ pub fn detach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
     let name = &*repo.real_name(name);
     let package = repo.placed(ui, known(ui, &repo, name)?);
     let mut run = Run::new(ui, repo, std::slice::from_ref(&package));
-    if run.all_left(&package) {
+    if let Some(why) = &package.bad {
+        // There may be a link in the place of a file that was attached.
+        ui.say(why);
+        run.note(Outcome::Left);
+    } else if run.all_left(&package) {
         ui.say("nothing is attached");
     }
     for link in &package.links {
@@ -656,7 +671,7 @@ fn is_left(link: &Link, state: &State) -> bool {
 fn is_linked(state: &State) -> bool {
     matches!(
         state,
-        State::Attached { .. } | State::Folded(_) | State::Orphaned(_)
+        State::Attached { .. } | State::Folded(_) | State::Orphaned(_) | State::Moved(_)
     )
 }
 
@@ -724,7 +739,7 @@ impl<'a> Run<'a> {
                 let folder = self.ui.show(&folder.target);
                 ("detached", format!("{path} (old folder link {folder})"))
             }
-            State::Orphaned(_) => ("orphaned", path),
+            State::Orphaned(_) | State::Moved(_) => ("orphaned", path),
             State::File | State::Folder => ("conflict", path),
             State::Foreign(to) => ("conflict", format!("{path} -> {}", self.ui.show(to))),
             State::Blocked(why) => ("conflict", format!("{path} ({why})")),
@@ -859,7 +874,7 @@ impl<'a> Run<'a> {
     fn attach_listed(&mut self, package: &str, link: &Link) {
         let linked = matches!(
             self.repo.state(self.ui, link),
-            State::Attached { .. } | State::Orphaned(_)
+            State::Attached { .. } | State::Orphaned(_) | State::Moved(_)
         );
         if !link.ignored || linked {
             self.attach_link(package, link);
@@ -873,7 +888,8 @@ impl<'a> Run<'a> {
         match &state {
             // Not wanted: its dead link may go, and nothing else happens. Another
             // package may have opened the folder in the meantime.
-            _ if link.ignored && !matches!(state, State::Attached { .. } | State::Orphaned(_)) => {}
+            _ if link.ignored && !is_linked(&state) => {}
+            State::Folded(_) if link.ignored => {}
             State::Attached { .. } | State::Blocked(_) => self.row(package, link, &state),
             State::Folded(folder) => {
                 if ui.dry {
@@ -893,7 +909,7 @@ impl<'a> Run<'a> {
                 self.finish(done, package, link);
                 self.remove_empty(link);
             }
-            State::Orphaned(old) => {
+            State::Orphaned(old) | State::Moved(old) => {
                 if ui.dry {
                     return self.plan("attach", package, link);
                 }
@@ -1104,7 +1120,7 @@ impl<'a> Run<'a> {
     fn detach_link(&mut self, package: &str, link: &Link) {
         let ours = matches!(
             self.repo.state(self.ui, link),
-            State::Attached { own: true } | State::Orphaned(_)
+            State::Attached { own: true } | State::Orphaned(_) | State::Moved(_)
         );
         self.detach_file(package, link);
         if ours && !self.ui.dry {
@@ -1129,7 +1145,7 @@ impl<'a> Run<'a> {
         let state = self.repo.state(ui, link);
         let path = ui.show(&link.target);
         let was_attached = match &state {
-            State::Attached { own: true } | State::Orphaned(_) => {
+            State::Attached { own: true } | State::Orphaned(_) | State::Moved(_) => {
                 if ui.dry {
                     self.plan("detach", package, link);
                 } else if !self.attempt(&format!("detach {path}"), |_| {

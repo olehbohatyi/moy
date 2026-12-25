@@ -193,7 +193,7 @@ fn first_run() {
     let ran = home.answer("", "\n");
     has(&ran, "config ~/.dotfiles? [o] okay [s] skip");
     has(&ran, "folder: not set yet moy a [name] attach");
-    assert_eq!(ran.code, 0);
+    assert_eq!(ran.code, 2);
     for (args, code) in [("--help", 0), ("-h", 0), ("d", 1), ("d zsh", 1)] {
         let ran = home.answer(args, "o\n");
         assert_eq!(ran.code, code, "{args}");
@@ -1885,6 +1885,51 @@ fn a_moved_dotfiles_folder_gets_new_links() {
 }
 
 #[test]
+fn what_was_attached_stays_attached_after_a_move() {
+    let home = Home::with(&[
+        ("abc/.abc/a", "a"),
+        ("abc/.abc/b", "b"),
+        ("i3/.i3", "i"),
+        ("old/.old/x", "x"),
+    ]);
+    symlink(home.at(".dotfiles/old/.old"), home.at(".old")).unwrap();
+    for name in ["abc", "i3"] {
+        assert_eq!(home.moy(&format!("a {name}")).code, 0);
+    }
+    // Neither a new rule nor `[skip]` removes a link, so a move does not either.
+    ignore(&home, "abc/.abc", "a\n");
+    let skip = "[skip]\nmacos = [\"i3\", \"old\"]\nlinux = [\"i3\", \"old\"]\n";
+    home.write(".dotfiles/moy/.config/moy/moy.toml", skip);
+    moved(&home);
+    let ran = home.moy("a --dry-run");
+    assert!(!ran.out.contains("detach"), "{}", ran.out);
+    let ran = home.all("");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    for (path, text) in [
+        (".abc/a", "a"),
+        (".abc/b", "b"),
+        (".i3", "i"),
+        (".old/x", "x"),
+    ] {
+        assert_eq!(home.read(path), text);
+        assert!(home.is_link(path), "{path}");
+    }
+}
+
+#[test]
+fn a_disk_that_is_not_there_is_not_gone() {
+    let home = Home::with(&[("zsh/.zshrc", "z")]);
+    let away = "/Volumes/moy-test-no-such-disk/dots/zsh/.zshrc";
+    symlink(away, home.at(".zshrc")).unwrap();
+    // Not with `Home::run`: this path has a capital letter.
+    let mut command = Command::new(env!("CARGO_BIN_EXE_moy"));
+    let done = command.arg("s").env("HOME", &home.0).output().unwrap();
+    let out = String::from_utf8_lossy(&done.stdout);
+    let row = format!("zsh   conflict   ~/.zshrc -> {away}");
+    assert!(out.contains(&row), "{out}");
+}
+
+#[test]
 fn links_of_a_moved_dotfiles_folder_can_be_detached() {
     let home = two_attached();
     moved(&home);
@@ -2389,11 +2434,45 @@ fn a_folder_that_cannot_be_read_stops_only_its_package() {
     assert_eq!(ran.code, 2);
     assert_eq!(home.moy("a abc").code, 1);
 
+    // moy stays too, so that the rest can be detached later.
     let ran = home.answer("d", "okay\n");
-    has(&ran, "~/.dotfiles/abc/.abc: permission denied");
+    has(
+        &ran,
+        "cannot detach abc ~/.dotfiles/abc/.abc: permission denied",
+    );
+    has(&ran, "detach all but moy? your files are safe [o] okay");
     assert_eq!(ran.code, 2);
     assert!(!home.exists(".zshrc") && home.is_link(".abc/x"));
     set(0o755);
+    let ran = home.answer("d", "okay\n");
+    has(&ran, "detach all and moy?");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(!home.exists(".abc") && !home.exists(".config/moy"));
+}
+
+#[test]
+fn help_comes_also_when_the_first_run_is_not_finished() {
+    let home = Home::fresh(&[("moy/.config/moy/moy.toml", "# mine\n")]);
+    home.write(".config/moy/moy.toml", "# other\n");
+    let ran = home.answer("", "o\ns\n");
+    has(&ran, "~/.config/moy/moy.toml already exists");
+    has(&ran, "folder: not set yet moy a [name] attach");
+    assert_eq!(ran.code, 2);
+    let ran = home.answer("", "o\nb\n");
+    assert!(ran.out.contains("\n\nstable: moy @"), "{}", ran.out);
+    assert_eq!(ran.code, 0);
+}
+
+#[test]
+fn detach_does_not_hide_a_link_in_the_package() {
+    let home = Home::with(&[("zsh/.zshrc", "z")]);
+    assert_eq!(home.moy("a zsh").code, 0);
+    let source = home.at(".dotfiles/zsh/.zshrc");
+    fs::remove_file(&source).unwrap();
+    symlink("/etc/hosts", &source).unwrap();
+    let ran = home.moy("d zsh");
+    has(&ran, "~/.dotfiles/zsh/.zshrc is a link");
+    assert_eq!(ran.code, 2);
 }
 
 #[test]
