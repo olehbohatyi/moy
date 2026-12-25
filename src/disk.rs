@@ -2,7 +2,7 @@
 
 use crate::rule::is_rules;
 use crate::term::{reason, show};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -14,7 +14,7 @@ pub fn exists(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok()
 }
 
-fn at(path: &Path, e: io::Error) -> String {
+pub fn at(path: &Path, e: io::Error) -> String {
     format!("{}: {}", show(path), reason(&e))
 }
 
@@ -130,13 +130,14 @@ pub struct Diff {
     pub skips: Vec<(PathBuf, usize)>,
 }
 
-/// Tells which of these paths .moyignore has. A folder ends with a slash.
-pub type Ignored<'a> = dyn Fn(&[PathBuf]) -> Result<HashSet<PathBuf>, String> + 'a;
-
 /// What is new in a folder of the system: its own files, and only a number for
 /// each folder inside. An ignored folder is not even read. `ignored` gets paths
-/// below `system`.
-pub fn news(system: &Path, package: &Path, ignored: &Ignored) -> Result<Diff, String> {
+/// below `system`, and a folder ends with a slash.
+pub fn news(
+    system: &Path,
+    package: &Path,
+    ignored: &dyn Fn(&Path) -> bool,
+) -> Result<Diff, String> {
     let mut out = Diff::default();
     let mut inside = Vec::new();
     for (name, path) in entries(system)? {
@@ -165,33 +166,25 @@ pub fn news(system: &Path, package: &Path, ignored: &Ignored) -> Result<Diff, St
             out.extra.push(sub);
         }
     }
-    let mut all = out.extra.clone();
-    all.extend(inside.iter().map(|sub| sub.join("")));
-    let found = ignored(&all)?;
-    let is_found = |sub: &PathBuf| found.contains(sub);
-    let (stay, extra): (Vec<_>, Vec<_>) = out.extra.into_iter().partition(is_found);
+    let (stay, extra) = out.extra.into_iter().partition(|sub| ignored(sub));
     out.extra = extra;
-    let (closed, inside): (Vec<_>, Vec<_>) = inside.into_iter().partition(is_found);
-    let mut stay_too = Vec::new();
-    let mut all = Vec::new();
-    let mut counted = Vec::new();
+    let mut stay: Vec<PathBuf> = stay;
     for sub in inside {
+        let dir = sub.join("");
+        if ignored(&dir) {
+            stay.push(dir);
+            continue;
+        }
         let mut files = Vec::new();
         let good = |sub: &Path| !exists(&package.join(sub));
         files_below(system, &sub, &good, usize::MAX, &mut files);
-        all.extend(files.iter().cloned());
-        counted.push((sub, files));
-    }
-    let found = ignored(&all)?;
-    for (sub, files) in counted {
-        match files.iter().filter(|f| !found.contains(*f)).count() {
+        match files.iter().filter(|f| !ignored(f)).count() {
             0 if files.is_empty() => {}
-            0 => stay_too.push(sub),
-            n => out.skips.push((sub.join(""), n)),
+            0 => stay.push(dir),
+            n => out.skips.push((dir, n)),
         }
     }
-    let folders = closed.into_iter().chain(stay_too).map(|sub| sub.join(""));
-    let stay = stay.into_iter().chain(folders);
+    let stay = stay.into_iter();
     out.stays.extend(stay.map(|sub| (sub, "in .moyignore")));
     Ok(out)
 }

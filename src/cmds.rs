@@ -388,7 +388,7 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
         }
         let folder = link.source.is_dir() || matches!(state, State::Folder);
         let ask = if folder { rel.join("") } else { rel.clone() };
-        if package.rules.ignored(&[ask])?.contains(&rel) {
+        if package.rules.ignored(&ask) {
             return Err(format!("{shown} is in {} of {}", rule::NAME, plain(name)));
         }
     }
@@ -442,14 +442,7 @@ fn take_folder(
     known.retain(|l| l.rel.starts_with(&folder.rel) && !is_left(l, &repo.state(ui, l)));
     let mut diff = disk::Diff::default();
     if matches!(state, State::Folder) {
-        let ignored = |subs: &[PathBuf]| {
-            let rels: Vec<PathBuf> = subs.iter().map(|sub| folder.rel.join(sub)).collect();
-            let found = package.rules.ignored(&rels)?;
-            let subs = found
-                .iter()
-                .filter_map(|r| r.strip_prefix(&folder.rel).ok());
-            Ok(subs.map(PathBuf::from).collect())
-        };
+        let ignored = |sub: &Path| package.rules.ignored(&folder.rel.join(sub));
         diff = disk::news(&folder.target, &folder.source, &ignored)?;
     }
 

@@ -93,7 +93,7 @@ It counts for its folder and everything below. `moy` leaves these files alone:
 - `moy s` does not call them new, and `moy a amm ~/.ammonite` does not take them. An ignored folder is not even read, however big it is.
 - A file that is in the package gets no link. So a file you have detached with `moy d amm ~/.ammonite/old.sc` stays detached if you list it. If it is still attached, a new rule changes nothing until you detach it.
 
-`.moyignore` itself never gets a link. Commit it with the rest, it then counts on all your computers. If you use one, `moy` needs `git` to read it.
+`.moyignore` itself never gets a link. Commit it with the rest, it then counts on all your computers.
 
 ## A new computer
 

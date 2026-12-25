@@ -4,7 +4,7 @@ use crate::cnfg;
 use crate::disk;
 use crate::rule::{self, Rules};
 use crate::term::{Ui, reason};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -346,14 +346,11 @@ impl Repo {
         };
         if package.stray.as_ref() != Some(&dir) {
             collect(ui, &dir, Path::new(""), &mut package)?;
-            package.rules.package = dir;
         }
-        let rels: Vec<PathBuf> = package.links.iter().map(|l| l.rel.clone()).collect();
-        let ignored = package.rules.ignored(&rels)?;
         for link in &mut package.links {
             // Without its own link moy would not find the folder again.
             let own = name == "moy" && link.rel == Path::new(OWN).join(TOML);
-            link.ignored |= !own && ignored.contains(&link.rel);
+            link.ignored |= !own && package.rules.ignored(&link.rel);
         }
         Ok(package)
     }
@@ -449,16 +446,16 @@ impl Repo {
             let mut parts = rel.iter();
             !parts.any(|part| disk::is_backup(&part.to_string_lossy()))
         };
-        let below = |dir: &Path, limit| {
-            let mut files = Vec::new();
-            disk::files_below(&ui.home, dir, &good, limit, &mut files);
-            files
-        };
         self.folders(ui, links)
             .into_iter()
             .filter_map(|folder| {
-                let mut files = Vec::new();
-                let mut dirs = Vec::new();
+                // The rules of every package with this folder count.
+                let owners: Vec<&Package> = packages
+                    .iter()
+                    .filter(|p| self.root.join(&p.name).join(&folder).is_dir())
+                    .collect();
+                let ignored = |rel: &Path| owners.iter().any(|p| p.rules.ignored(rel));
+                let (mut files, mut dirs) = (0, 0);
                 for (name, path) in disk::entries(&ui.home.join(&folder)).unwrap_or_default() {
                     let rel = folder.join(&name);
                     let Ok(meta) = fs::symlink_metadata(&path) else {
@@ -474,46 +471,22 @@ impl Repo {
                     {
                         continue;
                     } else if meta.is_dir() {
-                        dirs.push(rel);
-                    } else if meta.is_file() && good(&rel) {
-                        files.push(rel);
+                        // An ignored folder is not even read: a cache may have
+                        // thousands of files. In the others the first good file
+                        // is enough.
+                        if !ignored(&rel.join("")) {
+                            let good = |rel: &Path| good(rel) && !ignored(rel);
+                            let mut first = Vec::new();
+                            disk::files_below(&ui.home, &rel, &good, 1, &mut first);
+                            dirs += first.len();
+                        }
+                    } else if meta.is_file() && good(&rel) && !ignored(&rel) {
+                        files += 1;
                     }
                 }
-                // The rules of every package with this folder count.
-                let owners: Vec<&Package> = packages
-                    .iter()
-                    .filter(|p| self.root.join(&p.name).join(&folder).is_dir())
-                    .collect();
-                let mut ask = files.clone();
-                ask.extend(dirs.iter().map(|dir| dir.join("")));
-                let ignored = Repo::ignored_by(&owners, &ask);
-                files.retain(|f| !ignored.contains(f));
-                // An ignored folder is not even read: a cache may have thousands
-                // of files. In the others the first good file is enough.
-                dirs.retain(|dir| !ignored.contains(dir));
-                let firsts: Vec<PathBuf> = dirs.iter().flat_map(|dir| below(dir, 1)).collect();
-                let ignored = Repo::ignored_by(&owners, &firsts);
-                dirs.retain(|dir| {
-                    let Some(first) = firsts.iter().find(|f| f.starts_with(dir)) else {
-                        return false;
-                    };
-                    if !ignored.contains(first) {
-                        return true;
-                    }
-                    let all = below(dir, usize::MAX);
-                    let ignored = Repo::ignored_by(&owners, &all);
-                    all.iter().any(|f| !ignored.contains(f))
-                });
-                let (files, dirs) = (files.len(), dirs.len());
                 (files + dirs > 0).then_some((folder, files, dirs))
             })
             .collect()
-    }
-
-    /// Which of these paths below home does one of the packages ignore?
-    fn ignored_by(packages: &[&Package], rels: &[PathBuf]) -> HashSet<PathBuf> {
-        let all = packages.iter().map(|p| p.rules.ignored(rels));
-        all.flat_map(Result::unwrap_or_default).collect()
     }
 
     pub fn state(&self, ui: &Ui, link: &Link) -> State {
@@ -628,7 +601,7 @@ fn collect(ui: &Ui, dir: &Path, rel: &Path, package: &mut Package) -> Result<(),
         }
         let rules = all_shared() && rule::is_rules(&name);
         if rules && name == rule::NAME {
-            package.rules.dirs.push(rel.into());
+            package.rules.read(dir, rel)?;
         }
         let rel = rel.join(&name);
         let meta = fs::symlink_metadata(&source)
