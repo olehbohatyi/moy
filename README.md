@@ -4,7 +4,7 @@ A small dotfiles manager. Your configs live in one folder, `moy` links them into
 
 ```
 $ moy
-stable: moy @ 0.1.1
+stable: moy @ 0.1.2
 folder: ~/.dotfiles
 
 moy a [name] attach

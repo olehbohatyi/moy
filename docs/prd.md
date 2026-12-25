@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | v0.1.1 released on 2026-12-25 |
+| Status | v0.1.1 released on 2026-12-25, v0.1.2 in work |
 | Date | 2026-12-24 |
 | Owner | Oleh Bohatyi |
 | License | MIT |
@@ -43,7 +43,7 @@ All output is in small letters, except names of the user's files. Paths in the h
 Every line of the help has 19 characters when the folder is `~/.dotfiles` and the version has five:
 
 ```
-stable: moy @ 0.1.1
+stable: moy @ 0.1.2
 folder: ~/.dotfiles
 
 moy a [name] attach
