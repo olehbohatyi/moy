@@ -257,7 +257,7 @@ The first letter is enough. Enter, end of input, or no terminal give the default
 
 ### 8.8 Failures
 
-Before anything is renamed, `moy` creates and removes a test link in the same folder, so missing rights or a full disk show up first. Before an original is removed, its copy is written to the disk for real, so a power cut cannot lose it. If a step fails, it gives the reason and asks `redo` or `undo`. If undo fails too, it says where the file is.
+Before anything is renamed, `moy` creates and removes a test link in the same folder, so missing rights or a full disk show up first. Before an original is removed, its copy is written to the disk for real, so a power cut cannot lose it. Some disks, mostly in a network, cannot promise that; there `moy` does what the disk can. If a step fails, it gives the reason and asks `redo` or `undo`. If undo fails too, it says where the file is.
 
 ### 8.9 Never taken into the folder
 

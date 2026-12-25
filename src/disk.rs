@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, DirEntryExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -506,36 +507,51 @@ fn sync(path: &Path) -> Result<(), String> {
     sync_open(&file).map_err(|e| at(path, e))
 }
 
+unsafe extern "C" {
+    safe fn fsync(file: std::ffi::c_int) -> std::ffi::c_int;
+}
+
 fn sync_open(file: &File) -> io::Result<()> {
-    // EINVAL, ENOTTY, ENOTSUP, EOPNOTSUPP: some disks, mostly in a network,
-    // cannot do it at all. moy has to work there too.
-    const CANNOT: [i32; 4] = [22, 25, 45, 102];
-    match file.sync_all() {
-        Err(e) if e.raw_os_error().is_some_and(|n| CANNOT.contains(&n)) => Ok(()),
+    // ENODEV, EINVAL, ENOTTY, ENOTSUP, EOPNOTSUPP: this disk cannot do it.
+    let cannot = |e: &io::Error| matches!(e.raw_os_error(), Some(19 | 22 | 25 | 45 | 102));
+    let mut done = file.sync_all();
+    // On macOS this also empties the memory of the disk itself, which some
+    // disks, mostly in a network, cannot do. The older call is next best.
+    if done.as_ref().is_err_and(cannot) {
+        done = match fsync(file.as_raw_fd()) {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        };
+    }
+    match done {
+        Err(e) if cannot(&e) => Ok(()),
         done => done,
     }
 }
 
-/// The same for a copy and the folders above it, which may be new as well.
-fn sync_copy(copy: &Path) -> Result<(), String> {
+/// The same for a copy and the folders above it up to `root`, which may be new
+/// as well.
+fn sync_copy(copy: &Path, root: &Path) -> Result<(), String> {
     sync(copy)?;
-    for dir in copy.ancestors().skip(1) {
-        // A folder that is closed to us is not a new one of ours.
-        let Ok(file) = File::open(dir) else { break };
+    let above = copy.ancestors().skip(1);
+    for dir in above.take_while(|dir| dir.starts_with(root)) {
+        let file = File::open(dir).map_err(|e| at(dir, e))?;
         sync_open(&file).map_err(|e| at(dir, e))?;
     }
     Ok(())
 }
 
 /// Replace something by a link to an identical copy. Returns the backup if it
-/// had to be kept because the content changed in the meantime.
+/// had to be kept because the content changed in the meantime. `root` is the
+/// dotfiles folder.
 pub fn replace_same(
+    root: &Path,
     source: &Path,
     link: &Path,
     undo: &mut Undo,
 ) -> Result<Option<PathBuf>, String> {
     // The original will be gone, so the copy has to be safe before.
-    sync_copy(source)?;
+    sync_copy(source, root)?;
     let aside = next_backup(link);
     place(source, link, Some(&aside), undo, &make_link)?;
     // The link is in place: from here on nothing needs to be taken back.
@@ -584,6 +600,16 @@ pub fn copy_in(from: &Path, to: &Path, undo: &mut Undo) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn a_disk_without_a_full_sync_is_no_failure() {
+        for path in ["/dev", "/dev/null"] {
+            let file = File::open(path).unwrap();
+            assert!(file.sync_all().is_err(), "{path}");
+            assert!(sync_open(&file).is_ok(), "{path}");
+        }
+    }
 
     #[test]
     fn a_copy_that_cannot_be_synced_replaces_nothing() {
@@ -598,17 +624,16 @@ mod tests {
         let file = source.join("file");
         fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
         let mut undo = Undo::default();
-        assert!(replace_same(&source, &link, &mut undo).is_err());
+        assert!(replace_same(&dir, &source, &link, &mut undo).is_err());
         assert!(undo.moved.is_none() && newest_backup(&link).is_none());
         assert_eq!(fs::read(link.join("file")).unwrap(), b"x");
 
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(replace_same(&source, &link, &mut undo), Ok(None));
+        assert_eq!(replace_same(&dir, &source, &link, &mut undo), Ok(None));
         assert_eq!(fs::read_link(&link).unwrap(), source);
         assert!(newest_backup(&link).is_none());
         fs::remove_dir_all(dir).unwrap();
     }
-    use std::cell::Cell;
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("moy-unit-{}-{name}", std::process::id()));
