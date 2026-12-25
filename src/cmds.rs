@@ -809,7 +809,7 @@ impl<'a> Run<'a> {
             if !disk::same(&link.target, &link.source)? {
                 return Err("it changed while it was copied".into());
             }
-            kept = disk::replace_same(&link.source, &link.target, undo)?;
+            kept = disk::replace_same(&self.repo.root, &link.source, &link.target, undo)?;
             Ok(())
         });
         self.finish(done, package, link);
@@ -886,7 +886,7 @@ impl<'a> Run<'a> {
                 }
                 let mut kept = None;
                 let done = self.attempt(&what, |undo| {
-                    kept = disk::replace_same(&link.source, &link.target, undo)?;
+                    kept = disk::replace_same(&self.repo.root, &link.source, &link.target, undo)?;
                     Ok(())
                 });
                 self.finish(done, package, link);
