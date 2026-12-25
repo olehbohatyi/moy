@@ -234,11 +234,10 @@ impl Repo {
         if !all_shared() {
             return Vec::new();
         }
-        let is_folder = |path: &Path| fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
-        let roots = disk::entries(&self.root).unwrap_or_default().into_iter();
+        let roots = disk::names(&self.root, &|kind| kind.is_dir()).into_iter();
         let roots: Vec<PathBuf> = roots
-            .filter(|(name, path)| !name.to_string_lossy().starts_with('.') && is_folder(path))
-            .map(|(_, path)| path)
+            .filter(|name| !name.to_string_lossy().starts_with('.'))
+            .map(|name| self.root.join(name))
             .collect();
         let mut folders = BTreeSet::from([PathBuf::new()]);
         for root in &roots {
@@ -246,15 +245,23 @@ impl Repo {
         }
         let mut found = Vec::new();
         for folder in folders {
-            for (name, target) in disk::entries(&ui.home.join(&folder)).unwrap_or_default() {
-                let rel = folder.join(name);
+            let dir = ui.home.join(&folder);
+            for name in disk::names(&dir, &|kind| kind.is_symlink()) {
+                let (rel, target) = (folder.join(&name), dir.join(&name));
                 let Some(source) = self.orphan(&target, &rel) else {
                     continue;
                 };
                 let package = source.strip_prefix(&self.root).ok();
                 let package = package.and_then(|p| p.iter().next()?.to_str());
-                // If another package has this file, its own link tells the state.
-                let taken = roots.iter().any(|root| disk::exists(&root.join(&rel)));
+                // If another package has this file, or a file below it, the state
+                // of its own link tells about this one.
+                let taken = roots.iter().any(|root| {
+                    let mut files = Vec::new();
+                    if root.join(&rel).is_dir() {
+                        disk::files_below(root, &rel, &|_| true, 1, &mut files);
+                    }
+                    !files.is_empty() || root.join(&rel).is_file()
+                });
                 if let (Some(package), false) = (package, taken) {
                     let link = self.link(ui, package, &rel);
                     if self.foreign_above(ui, &link).is_none() {
@@ -271,7 +278,10 @@ impl Repo {
     fn orphan(&self, target: &Path, rel: &Path) -> Option<PathBuf> {
         let to = fs::read_link(target).ok()?;
         // Stow makes relative links.
-        let to = clean(&target.parent()?.canonicalize().ok()?.join(to));
+        let to = match to.is_absolute() {
+            true => clean(&to),
+            false => clean(&target.parent()?.canonicalize().ok()?.join(to)),
+        };
         let mut parts = to.strip_prefix(&self.root).ok()?.components();
         let package = parts.next()?;
         if parts.as_path() != rel || package.as_os_str().to_string_lossy().starts_with('.') {
@@ -314,12 +324,17 @@ impl Repo {
         }
     }
 
-    /// The folder above `link` that is linked as a whole into its package.
+    /// The folder above `link` that is linked as a whole into its package, or
+    /// into the same place of a package that is gone.
     fn folder_link(&self, ui: &Ui, link: &Link) -> Option<Link> {
         let package = link.source.ancestors().nth(link.rel.components().count())?;
         folders_above(&link.rel).into_iter().find_map(|rel| {
             let (source, target) = (package.join(&rel), ui.home.join(&rel));
-            let folded = target.is_symlink() && target.canonicalize().ok()? == source;
+            let folded = target.is_symlink()
+                && match target.canonicalize() {
+                    Ok(real) => real == source,
+                    Err(_) => self.orphan(&target, &rel).is_some(),
+                };
             folded.then_some(Link {
                 rel,
                 source,
@@ -406,7 +421,10 @@ impl Repo {
                     let Ok(meta) = fs::symlink_metadata(&path) else {
                         continue;
                     };
-                    if name == ".DS_Store"
+                    // Links are no news, and looking for each of them in every
+                    // package would take long.
+                    if meta.is_symlink()
+                        || name == ".DS_Store"
                         || name == ".git"
                         || rule::is_rules(&name)
                         || in_package(&rel)
@@ -457,6 +475,17 @@ impl Repo {
 
     pub fn state(&self, ui: &Ui, link: &Link) -> State {
         if all_shared() {
+            // Most links are fine, and this tells it with the least work: the
+            // link is just as moy makes it, its file is there, and no folder
+            // above is a link. Anything else is looked at more closely below.
+            let real = ui.real_home().join(&link.rel);
+            let above = link.target.parent().and_then(|p| p.canonicalize().ok());
+            if fs::read_link(&link.target).is_ok_and(|to| to == link.source)
+                && fs::symlink_metadata(&link.source).is_ok_and(|m| m.is_file())
+                && above.as_deref() == real.parent()
+            {
+                return State::Attached { own: true };
+            }
             // First, so that nothing changes behind such a link. Also for what is
             // not in a package yet: nothing is taken from there.
             if let Some((above, to)) = self.foreign_above(ui, link) {

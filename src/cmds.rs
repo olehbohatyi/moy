@@ -223,7 +223,15 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
     let repo = open(ui)?;
     let skipped = repo.skipped()?;
     let mut packages = repo.packages(ui)?;
-    packages.retain(|p| !skipped.contains(&p.name));
+    // Of a skipped package only dead links are left to remove.
+    for package in packages.iter_mut().filter(|p| skipped.contains(&p.name)) {
+        package.stray = None;
+        package
+            .links
+            .retain(|l| matches!(repo.state(ui, l), State::Orphaned(_)));
+        package.links.iter_mut().for_each(|l| l.ignored = true);
+    }
+    packages.retain(|p| !skipped.contains(&p.name) || !p.links.is_empty());
     let mut run = Run::new(ui, repo, &packages);
 
     // First look, then ask, then work.
@@ -252,7 +260,7 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
         for (link, state) in rows {
             match state {
                 State::Attached { .. } => {}
-                _ if link.ignored => {}
+                _ if link.ignored && !matches!(state, State::Orphaned(_)) => {}
                 State::Blocked(_) => blocked.push((package, link)),
                 _ => {
                     if let State::Folded(folder) = state {
@@ -804,10 +812,13 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// Attach a file, unless it is in .moyignore.
+    /// Attach a file, unless it is in .moyignore. A dead link is removed anyway.
     fn attach_listed(&mut self, package: &str, link: &Link) {
-        let attached = matches!(self.repo.state(self.ui, link), State::Attached { .. });
-        if !link.ignored || attached {
+        let linked = matches!(
+            self.repo.state(self.ui, link),
+            State::Attached { .. } | State::Orphaned(_)
+        );
+        if !link.ignored || linked {
             self.attach_link(package, link);
         }
     }
@@ -826,8 +837,8 @@ impl<'a> Run<'a> {
                 let done = self.attempt(&what, |_| self.unfold(package, folder));
                 self.finish(done, package, link);
             }
-            // The file is gone: the link goes too, there is nothing behind it.
-            State::Orphaned(_) if !disk::exists(&link.source) => {
+            // The file is gone, or not wanted: only remove the dead link.
+            State::Orphaned(_) if link.ignored || !disk::exists(&link.source) => {
                 if ui.dry {
                     return self.plan("detach", package, link);
                 }

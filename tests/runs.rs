@@ -1132,6 +1132,59 @@ fn a_renamed_package_needs_no_question() {
     has(&home.moy("s"), "xyz attached ~/.config/abc/a");
 }
 
+/// The same with one link for the whole folder, by moy 0.1.0 or GNU Stow.
+#[test]
+fn a_renamed_package_with_an_old_folder_link() {
+    let home = Home::with(&[("xyz/.abc/a", "one"), ("xyz/.abc/b", "two")]);
+    symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+    let ran = home.moy("s");
+    has(&ran, "xyz detached ~/.abc (old folder link, 2 files)");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    let ran = home.all("");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    assert!(!home.is_link(".abc"));
+    assert_eq!(home.read(".abc/a"), "one");
+
+    // Or detach it: only the link goes.
+    let home = Home::with(&[("xyz/.abc/a", "one")]);
+    symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+    assert_eq!(home.moy("d xyz").code, 0);
+    assert!(!home.exists(".abc"));
+    assert_eq!(home.read(".dotfiles/xyz/.abc/a"), "one");
+}
+
+#[test]
+fn an_empty_folder_of_a_package_hides_no_dead_link() {
+    let home = Home::with(&[("xyz/.other", "x")]);
+    fs::create_dir(home.at(".dotfiles/xyz/.abc")).unwrap();
+    symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+    has(&home.moy("s"), "abc orphaned ~/.abc");
+    assert_eq!(home.all("").code, 0);
+    assert!(!home.exists(".abc"));
+}
+
+#[test]
+fn attach_removes_dead_links_of_what_it_does_not_attach() {
+    // Another package has the file now, but ignores it or is skipped.
+    let toml = "[skip]\nmacos = [\"xyz\"]\nlinux = [\"xyz\"]\n";
+    for (file, text) in [
+        ("xyz/.moyignore", ".abc"),
+        ("moy/.config/moy/moy.toml", toml),
+    ] {
+        let home = Home::with(&[("abc/.abc", "one"), ("abc/.other", "x")]);
+        assert_eq!(home.all("").code, 0);
+        fs::remove_file(home.at(".dotfiles/abc/.abc")).unwrap();
+        home.write(".dotfiles/xyz/.abc", "two");
+        home.write(&format!(".dotfiles/{file}"), text);
+        has(&home.moy("s"), "xyz orphaned ~/.abc");
+        has(&home.moy("a --dry-run"), "xyz detach ~/.abc");
+        let ran = home.all("");
+        assert_eq!(ran.code, 0, "{}", ran.out);
+        assert!(!home.exists(".abc"), "{file}");
+        assert!(!home.moy("s").out.contains("orphaned"));
+    }
+}
+
 #[test]
 fn a_deleted_package_with_files_in_the_home_folder() {
     let home = Home::with(&[("zsh/.zshrc", "z"), ("abc/.abc", "a")]);

@@ -197,13 +197,25 @@ pub fn files_below(
 /// All folders below `root/sub`, as paths below `root`. What cannot be read is
 /// left out.
 pub fn folders_below(root: &Path, sub: &Path, out: &mut BTreeSet<PathBuf>) {
-    for (name, path) in entries(&root.join(sub)).unwrap_or_default() {
-        if name != ".git" && fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
+    for name in names(&root.join(sub), &|kind| kind.is_dir()) {
+        if name != ".git" {
             let sub = sub.join(name);
             folders_below(root, &sub, out);
             out.insert(sub);
         }
     }
+}
+
+/// Names in a folder that are of one kind. The system tells the kind together
+/// with the name, so no file is looked at. What cannot be read is left out.
+pub fn names(dir: &Path, kind: &dyn Fn(fs::FileType) -> bool) -> Vec<OsString> {
+    let all = fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut all: Vec<OsString> = all
+        .filter(|entry| entry.file_type().is_ok_and(kind))
+        .map(|entry| entry.file_name())
+        .collect();
+    all.sort();
+    all
 }
 
 /// deprecated: only for MOY_LIST=1, `news` has taken its place.
