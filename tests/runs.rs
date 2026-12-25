@@ -2178,6 +2178,8 @@ fn random_actions_lose_no_file() {
 }
 
 fn random_actions(seed: u64) {
+    // Also when moy panics, and there is no story. Only shown on a failure.
+    eprintln!("MOY_START={seed} MOY_RUNS=1");
     let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let home = Home::with(&[("one/.rc", "one"), ("two/.config/app/a", "two")]);
     let mut log = Vec::new();

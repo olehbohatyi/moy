@@ -286,7 +286,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 
 - Rust, edition 2024, no third-party crates. The version is pinned in `rust-toolchain.toml`, for CI and the release too, and updated by hand.
 - `main.rs` arguments, `cmds.rs` the commands, `repo.rs` folder, packages and states, `disk.rs` changes on disk, `cnfg.rs` `moy.toml`, `rule.rs` `.moyignore`, `term.rs` output and questions. File names have four letters.
-- Unit tests next to the code. `tests/runs.rs` runs the real binary in a temporary home folder. One test there does random things, and after each of them every file still has to exist somewhere.
+- Unit tests next to the code. `tests/runs.rs` runs the real binary in a temporary home folder. One test there does random things, and every command of `moy` among them has to keep the content of every file somewhere.
 - Only macOS on Intel is supported, built for 10.12 and later. CI, tests and the release use only this system, like `boy`.
 - The Linux parts of the code stay, but are not tested or released for now.
 - Releases are on GitHub only, not on crates.io. The archive is `moy-<version>-x86_64-apple-darwin.tar.gz` with the binary at its root, next to `SHA256SUMS`. This is the format of `boy`.
