@@ -822,7 +822,7 @@ fn an_old_folder_link_opens_without_what_is_ignored() {
 
 /// No code reaches the terminal, and no name makes a line of its own.
 fn safe(ran: &Ran) {
-    let bad = |c: char| (c.is_control() && c != '\n') || c == '\u{202e}';
+    let bad = |c: char| (c.is_control() && c != '\n') || matches!(c, '\u{202e}' | '\u{200f}');
     assert!(!ran.out.contains(bad), "{:?}", ran.out);
     assert!(
         !ran.out.lines().any(|l| l.starts_with("fake")),
@@ -834,7 +834,13 @@ fn safe(ran: &Ran) {
 #[test]
 fn a_name_cannot_change_the_output() {
     // An escape code, a line break, a code of one character, right to left.
-    let names = ["a\u{1b}[2k", "b\nfake", "c\u{9b}2k\r", "d\u{202e}x"];
+    let names = [
+        "a\u{1b}[2k",
+        "b\nfake",
+        "c\u{9b}2k\r",
+        "d\u{202e}x",
+        "e\u{200f}x",
+    ];
     for name in names {
         let shown = name.escape_default().to_string();
         let file = format!(".{name}");
