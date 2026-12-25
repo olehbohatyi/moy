@@ -53,11 +53,11 @@ pub fn help(ui: &Ui, offers: bool) -> Result<Outcome, String> {
 
 // ------------------------------------------------------------------- config
 
-/// The configured folder. On the first run, offer ~/.dotfiles. None if the user
-/// has answered `skip`: that is no error.
-fn open(ui: &Ui) -> Result<Option<Repo>, String> {
+/// Work with the configured folder. On the first run, offer ~/.dotfiles, and
+/// what was left alone there counts for the whole run.
+fn open(ui: &Ui, work: impl FnOnce(Repo) -> Result<Outcome, String>) -> Result<Outcome, String> {
     if let Some(repo) = Repo::configured(ui) {
-        return Ok(Some(repo));
+        return work(repo);
     }
     if !ui.home.join(USUAL).is_dir() {
         return Err(format!("{}\n{}", text::NO_USUAL, text::START));
@@ -65,11 +65,15 @@ fn open(ui: &Ui) -> Result<Option<Repo>, String> {
     // The hint also tells `each` that there is no use in the next path.
     let (repo, outcome) = offer(ui).map_err(|why| format!("{why}\n{}", text::START))?;
     let none = format!("{}\n{}", text::NO_CONFIG, text::START);
-    if repo.is_none() && outcome == Outcome::Left {
-        term::err(&none);
-        return Ok(None);
+    match repo {
+        Some(repo) => Ok(work(repo)?.max(outcome)),
+        // Answered with `skip`: that is no error.
+        None if outcome == Outcome::Left => {
+            term::err(&none);
+            Ok(outcome)
+        }
+        None => Err(none),
     }
-    repo.map(Some).ok_or(none)
 }
 
 /// Ask to use ~/.dotfiles. No folder if it is not there, or not wanted.
@@ -181,9 +185,10 @@ fn configure(ui: &Ui, repo: Repo) -> Result<Outcome, String> {
 // ------------------------------------------------------------------- status
 
 pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
-    let Some(repo) = open(ui)? else {
-        return Ok(Outcome::Left);
-    };
+    open(ui, |repo| status_of(ui, repo, name))
+}
+
+fn status_of(ui: &Ui, repo: Repo, name: Option<&str>) -> Result<Outcome, String> {
     let skipped = repo.skipped()?;
     let packages = repo.packages(ui)?;
     let mut run = Run::new(ui, repo, &packages);
@@ -241,9 +246,10 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
 // ------------------------------------------------------------------- attach
 
 pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
-    let Some(repo) = open(ui)? else {
-        return Ok(Outcome::Left);
-    };
+    open(ui, |repo| attach_packages(ui, repo))
+}
+
+fn attach_packages(ui: &Ui, repo: Repo) -> Result<Outcome, String> {
     let skipped = repo.skipped()?;
     let mut packages = repo.packages(ui)?;
     let mut dead = Vec::new();
@@ -337,9 +343,10 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
 }
 
 pub fn attach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
-    let Some(repo) = open(ui)? else {
-        return Ok(Outcome::Left);
-    };
+    open(ui, |repo| attach_package(ui, repo, name))
+}
+
+fn attach_package(ui: &Ui, repo: Repo, name: &str) -> Result<Outcome, String> {
     let name = &*repo.real_name(name);
     let mut package = known(ui, &repo, name)?;
     repo.unwanted(ui, &mut package, false, &mut Vec::new());
@@ -414,13 +421,15 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
         return Err(format!("{shown} is shared\n{}", text::PART));
     }
 
-    let Some(repo) = open(ui)? else {
-        return Ok(Outcome::Left);
-    };
+    open(ui, |repo| take_path(ui, repo, name, &rel))
+}
+
+/// `rel` is the path below the home folder.
+fn take_path(ui: &Ui, repo: Repo, name: &str, rel: &Path) -> Result<Outcome, String> {
     let name = &*repo.real_name(name);
     // What the package has already counts, also if the system has it in another
     // case or not at all.
-    let rel = disk::real_names(&repo.root.join(name), &rel);
+    let rel = disk::real_names(&repo.root.join(name), rel);
     let shown = ui.show(&ui.home.join(&rel));
     let mut package = Package::empty(name);
     if repo.root.join(name).is_dir() {

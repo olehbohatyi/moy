@@ -2509,6 +2509,30 @@ fn help_comes_also_when_the_first_run_is_not_finished() {
 }
 
 #[test]
+fn what_the_first_run_leaves_alone_counts_in_every_command() {
+    for args in [
+        "",
+        "s zsh",
+        "a zsh",
+        "a zsh ~/.zshrc",
+        "a zsh ~/.zshrc ~/.zshenv",
+    ] {
+        let home = Home::fresh(&[("moy/.abc", "a"), ("zsh/.zshrc", "z"), ("zsh/.zshenv", "e")]);
+        home.write(".abc", "other");
+        let ran = home.answer(args, "o\ns\n");
+        has(&ran, "~/.abc already exists");
+        assert_eq!(ran.code, 2, "{args}: {}", ran.out);
+        assert!(home.is_link(".config/moy/moy.toml"));
+        assert_eq!(home.is_link(".zshrc"), args.starts_with('a'), "{args}");
+        assert_eq!(
+            home.is_link(".zshenv"),
+            args.contains("env") || args == "a zsh"
+        );
+        assert_eq!(home.read(".abc"), "other");
+    }
+}
+
+#[test]
 fn detach_does_not_hide_a_link_in_the_package() {
     let home = Home::with(&[("zsh/.zshrc", "z")]);
     assert_eq!(home.moy("a zsh").code, 0);

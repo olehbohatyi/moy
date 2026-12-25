@@ -124,7 +124,7 @@ Without it, `moy`, `moy a` and `moy s` are a first run:
 
 | Situation | `moy a`, `moy s` | `moy` |
 |---|---|---|
-| `~/.dotfiles` exists | ask `config ~/.dotfiles?`; after `okay` the command goes on, after `skip` it points to `moy c`, exit code `2` | the same, then the help |
+| `~/.dotfiles` exists | ask `config ~/.dotfiles?`; after `okay` the command goes on, after `skip` it points to `moy c`, exit code `2`. A `skip` for a file of `moy` counts too | asks the same; then the help, exit code `2` after `skip` |
 | it does not exist | say so and point to `moy c` | the help, with `folder: not set yet` |
 | dry run, or nobody to ask | point to `moy c` | the help, with `folder: not set yet` |
 
