@@ -227,6 +227,36 @@ impl Repo {
         Ok((there || !package.links.is_empty()).then_some(package))
     }
 
+    /// What attach does with files it does not attach, in .moyignore or in a
+    /// package to `skip`: only their dead links are left to remove. A dead link
+    /// of a whole folder is one link, unless a file in it is wanted, which opens
+    /// the folder. `dead` has the ones found so far, in all packages.
+    pub fn unwanted(&self, ui: &Ui, package: &mut Package, skip: bool, dead: &mut Vec<PathBuf>) {
+        if skip {
+            package.stray = None;
+        }
+        let all = std::mem::take(&mut package.links).into_iter();
+        let (unwanted, wanted): (Vec<_>, Vec<_>) = all.partition(|l| skip || l.ignored);
+        package.links = wanted;
+        for link in unwanted {
+            let mut gone = match self.state(ui, &link) {
+                State::Orphaned(_) => link,
+                State::Folded(folder) if !folder.target.exists() => folder,
+                _ if skip => continue,
+                _ => {
+                    package.add(link);
+                    continue;
+                }
+            };
+            let opened = package.links.iter().any(|l| l.rel.starts_with(&gone.rel));
+            if !opened && !dead.contains(&gone.rel) {
+                dead.push(gone.rel.clone());
+                gone.ignored = true;
+                package.add(gone);
+            }
+        }
+    }
+
     /// Links of moy to files that are gone from the dotfiles folder, with the
     /// name of the package. Nothing remembers them, so this looks into the home
     /// folder and into each folder there that a package has too.
@@ -325,7 +355,7 @@ impl Repo {
     }
 
     /// The folder above `link` that is linked as a whole into its package, or
-    /// into the same place of a package that is gone.
+    /// into the same place of a package where it is gone.
     fn folder_link(&self, ui: &Ui, link: &Link) -> Option<Link> {
         let package = link.source.ancestors().nth(link.rel.components().count())?;
         folders_above(&link.rel).into_iter().find_map(|rel| {
@@ -477,12 +507,22 @@ impl Repo {
         if all_shared() {
             // Most links are fine, and this tells it with the least work: the
             // link is just as moy makes it, its file is there, and no folder
-            // above is a link. Anything else is looked at more closely below.
+            // around the two is a link. Anything else is looked at more closely below.
             let real = ui.real_home().join(&link.rel);
             let above = link.target.parent().and_then(|p| p.canonicalize().ok());
-            if fs::read_link(&link.target).is_ok_and(|to| to == link.source)
+            // As text: for a path, a slash at the end makes no difference.
+            let same = |to: PathBuf| to.as_os_str() == link.source.as_os_str();
+            let inside = |p: &&Path| *p != self.root;
+            if fs::read_link(&link.target).is_ok_and(same)
                 && fs::symlink_metadata(&link.source).is_ok_and(|m| m.is_file())
                 && above.as_deref() == real.parent()
+                && !real.starts_with(&self.root)
+                && !link
+                    .source
+                    .ancestors()
+                    .skip(1)
+                    .take_while(inside)
+                    .any(Path::is_symlink)
             {
                 return State::Attached { own: true };
             }

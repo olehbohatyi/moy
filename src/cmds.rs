@@ -223,13 +223,10 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
     let repo = open(ui)?;
     let skipped = repo.skipped()?;
     let mut packages = repo.packages(ui)?;
-    // Of a skipped package only dead links are left to remove.
-    for package in packages.iter_mut().filter(|p| skipped.contains(&p.name)) {
-        package.stray = None;
-        package
-            .links
-            .retain(|l| matches!(repo.state(ui, l), State::Orphaned(_)));
-        package.links.iter_mut().for_each(|l| l.ignored = true);
+    let mut dead = Vec::new();
+    for package in &mut packages {
+        let skip = skipped.contains(&package.name);
+        repo.unwanted(ui, package, skip, &mut dead);
     }
     packages.retain(|p| !skipped.contains(&p.name) || !p.links.is_empty());
     let mut run = Run::new(ui, repo, &packages);
@@ -318,7 +315,8 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
 
 pub fn attach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
     let repo = open(ui)?;
-    let package = known(ui, &repo, name)?;
+    let mut package = known(ui, &repo, name)?;
+    repo.unwanted(ui, &mut package, false, &mut Vec::new());
     if repo.skipped()?.iter().any(|s| s == name) {
         let os = std::env::consts::OS;
         return Err(format!("{name} is skipped on {os} in moy.toml"));
@@ -513,13 +511,15 @@ pub fn detach_all(ui: &Ui) -> Result<Outcome, String> {
         .map(|p| repo.placed(ui, p))
         .collect();
     let mut run = Run::new(ui, repo, &packages);
-    let mut open = Vec::new();
+    let mut open: Vec<(&Package, &Link)> = Vec::new();
     let mut shown = Vec::new();
     for package in &packages {
         for link in &package.links {
             let state = run.repo.state(ui, link);
             match state {
                 State::Detached => continue,
+                // One dead folder link may be in the way of two packages.
+                State::Orphaned(_) if open.iter().any(|(_, l)| l.target == link.target) => continue,
                 _ if is_left(link, &state) || is_identical(link, &state) => continue,
                 State::Attached { own: true } | State::Orphaned(_) => open.push((package, link)),
                 // Only shown, and a dry run does not even do that.
@@ -858,6 +858,8 @@ impl<'a> Run<'a> {
                 });
                 self.finish(done, package, link);
             }
+            // Its dead link is gone already.
+            State::Detached if link.ignored => {}
             State::Detached => {
                 if ui.dry {
                     return self.plan("attach", package, link);

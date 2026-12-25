@@ -1186,6 +1186,70 @@ fn attach_removes_dead_links_of_what_it_does_not_attach() {
 }
 
 #[test]
+fn attach_removes_a_dead_folder_link_of_what_it_does_not_attach() {
+    let toml = "[skip]\nmacos = [\"xyz\", \"two\"]\nlinux = [\"xyz\", \"two\"]\n";
+    for (file, text) in [
+        ("xyz/.moyignore", ".abc/"),
+        ("moy/.config/moy/moy.toml", toml),
+    ] {
+        let home = Home::with(&[("xyz/.abc/a", "one"), ("xyz/.abc/b", "two")]);
+        home.write(&format!(".dotfiles/{file}"), text);
+        if file.starts_with("moy") {
+            home.write(".dotfiles/two/.abc/c", "three");
+        }
+        symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+        let ran = home.moy("a --dry-run");
+        assert_eq!(
+            ran.out.matches("detach   ~/.abc\n").count(),
+            1,
+            "{}",
+            ran.out
+        );
+        let ran = home.all("");
+        assert_eq!(ran.code, 0, "{}", ran.out);
+        assert!(!home.exists(".abc"), "{file}: {}", ran.out);
+    }
+
+    // Some files are wanted: they get their links.
+    let home = Home::with(&[("xyz/.abc/a", "one"), ("xyz/.abc/b", "two")]);
+    home.write(".dotfiles/xyz/.moyignore", ".abc/a");
+    symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+    assert_eq!(home.moy("a xyz").code, 0);
+    assert!(!home.exists(".abc/a"));
+    assert!(home.is_link(".abc/b"));
+}
+
+#[test]
+fn one_dead_folder_link_of_two_packages_is_detached_once() {
+    let home = Home::with(&[("xyz/.abc/a", "one"), ("two/.abc/b", "two")]);
+    symlink(home.at(".dotfiles/abc/.abc"), home.at(".abc")).unwrap();
+    let ran = home.moy("d --dry-run");
+    assert_eq!(ran.out.matches("~/.abc").count(), 1, "{}", ran.out);
+    assert_eq!(home.answer("d", "okay\n").code, 0);
+    assert!(!home.exists(".abc"));
+}
+
+/// Links made by hand that only look like the ones of moy.
+#[test]
+fn a_link_that_only_looks_like_ours() {
+    // A folder of the package is a link.
+    let home = Home::with(&[("abc/.other", "x")]);
+    home.write("far/a", "one");
+    symlink(home.at("far"), home.at(".dotfiles/abc/.abc")).unwrap();
+    fs::create_dir(home.at(".abc")).unwrap();
+    symlink(home.at(".dotfiles/abc/.abc/a"), home.at(".abc/a")).unwrap();
+    has(&home.moy("d abc ~/.abc/a"), "left alone");
+    assert!(home.is_link(".abc/a"));
+
+    // The link is inside the dotfiles folder.
+    let home = Home::with(&[("abc/.dotfiles/xyz/a", "one"), ("xyz/.other", "x")]);
+    let link = home.at(".dotfiles/xyz/a");
+    symlink(home.at(".dotfiles/abc/.dotfiles/xyz/a"), &link).unwrap();
+    home.moy("d abc ~/.dotfiles/xyz/a");
+    assert!(link.is_symlink());
+}
+
+#[test]
 fn a_deleted_package_with_files_in_the_home_folder() {
     let home = Home::with(&[("zsh/.zshrc", "z"), ("abc/.abc", "a")]);
     assert_eq!(home.all("").code, 0);
