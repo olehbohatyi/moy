@@ -3,7 +3,7 @@
 use crate::cnfg;
 use crate::disk;
 use crate::rule::{self, Rules};
-use crate::term::{reason, Ui};
+use crate::term::{Ui, reason};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -375,10 +375,10 @@ impl Repo {
                 let (above, to) = (ui.show(&above), ui.show(&to));
                 return State::Blocked(format!("{above} is a link to {to}"));
             }
-            if disk::exists(&link.source) {
-                if let Some(folder) = self.folder_link(ui, link) {
-                    return State::Folded(folder);
-                }
+            if disk::exists(&link.source)
+                && let Some(folder) = self.folder_link(ui, link)
+            {
+                return State::Folded(folder);
             }
         }
         // The nearest folder above that exists.
@@ -425,10 +425,10 @@ impl Repo {
         if disk::same_inode(&link.target, &link.source) {
             return State::Attached { own: false };
         }
-        if let Ok(real) = link.target.canonicalize() {
-            if self.root.starts_with(real) {
-                return State::Blocked("your dotfiles folder is inside it".into());
-            }
+        if let Ok(real) = link.target.canonicalize()
+            && self.root.starts_with(real)
+        {
+            return State::Blocked("your dotfiles folder is inside it".into());
         }
         if meta.is_dir() {
             State::Folder

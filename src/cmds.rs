@@ -1,11 +1,11 @@
 //! attach, detach, status, config.
 
+use crate::Outcome;
 use crate::cnfg;
 use crate::disk::{self, Undo};
 use crate::repo::{self, Link, Package, Repo, State};
 use crate::rule;
-use crate::term::{reason, Ui};
-use crate::Outcome;
+use crate::term::{Ui, reason};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -117,10 +117,12 @@ fn configure(ui: &Ui, repo: Repo) -> Result<Outcome, String> {
         Path::new(repo::OWN).join(repo::TOML),
     ] {
         let left = ui.home.join(&rel);
-        if let Ok(to) = fs::read_link(&left) {
-            if !left.exists() && to.ends_with(Path::new("moy").join(&rel)) && !ui.dry {
-                disk::remove_link(&left)?;
-            }
+        if let Ok(to) = fs::read_link(&left)
+            && !left.exists()
+            && to.ends_with(Path::new("moy").join(&rel))
+            && !ui.dry
+        {
+            disk::remove_link(&left)?;
         }
     }
     // A moy.toml that is only in the system moves into the package.
@@ -389,7 +391,7 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
                 return Err(format!(
                     "{shown} is a link to {}, moy takes only files and folders",
                     ui.show(to)
-                ))
+                ));
             }
             State::Blocked(why) => return Err(format!("{shown}: {why}")),
             _ => check_can_take(ui, &link)?,

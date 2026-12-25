@@ -44,7 +44,7 @@ fn run(args: Vec<OsString>) -> Result<Outcome, String> {
         match arg.to_str() {
             Some("--dry-run") => dry = true,
             Some(s) if s.starts_with('-') => {
-                return Err(format!("unknown option {s}, run moy for help"))
+                return Err(format!("unknown option {s}, run moy for help"));
             }
             _ => words.push(arg),
         }

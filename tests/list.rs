@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -238,9 +238,10 @@ fn config_in_the_current_folder() {
     let home = Home::fresh(&[("zsh/.zshrc", "z")]);
     let folder = home.at(".dotfiles");
     let ran = home.run_in(&folder, "c", Some("\n"));
-    assert!(ran
-        .out
-        .starts_with("config ~/.dotfiles?\n[o] okay   [s] skip\n"));
+    assert!(
+        ran.out
+            .starts_with("config ~/.dotfiles?\n[o] okay   [s] skip\n")
+    );
     assert!(!home.exists(".config"));
     assert_eq!(home.run_in(&folder, "c", Some("o\n")).code, 0);
     assert!(home.is_link(".config/moy"));

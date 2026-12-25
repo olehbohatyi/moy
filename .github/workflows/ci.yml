@@ -9,9 +9,9 @@ jobs:
     # Only macOS on Intel for now, like the release.
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
-      - run: rustup update stable && rustup default stable
-      - run: rustup component add rustfmt clippy
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The version in rust-toolchain.toml.
+      - run: rustup toolchain install --no-self-update
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
