@@ -7,6 +7,8 @@
 //! linux = ["aerospace"]
 //! ```
 
+use crate::text;
+
 pub const DEFAULT: &str = "\
 # packages that are not needed on a system
 # [skip]
@@ -22,37 +24,38 @@ pub fn skipped(text: &str, os: &str) -> Result<Vec<String>, String> {
     let mut lines = text.lines().enumerate();
 
     while let Some((number, line)) = lines.next() {
-        let fail = |what: &str| format!("moy.toml line {}: {what}", number + 1);
+        let fail = |what: &str| format!("moy.toml line {}\n{what}", number + 1);
         let line = without_comment(line).trim().to_string();
         if line.is_empty() {
             continue;
         }
         if line.starts_with('[') {
             if line != "[skip]" || in_skip {
-                return Err(fail("expected one [skip] table"));
+                return Err(fail(text::ONE_SKIP));
             }
             in_skip = true;
             continue;
         }
-        let (key, value) = line
-            .split_once('=')
-            .ok_or_else(|| fail("expected name = [\"package\"]"))?;
+        let (key, value) = line.split_once('=').ok_or_else(|| fail(text::A_NAME))?;
         let key = key.trim().to_string();
-        if !in_skip || !matches!(key.as_str(), "macos" | "linux") {
-            return Err(fail("only macos and linux inside [skip] are known"));
+        if !in_skip {
+            return Err(fail(text::ONE_SKIP));
+        }
+        if !matches!(key.as_str(), "macos" | "linux") {
+            return Err(fail(text::A_SYSTEM));
         }
         if seen.contains(&key) {
-            return Err(fail("this name is already used above"));
+            return Err(fail(text::TWICE));
         }
 
         // An array may continue on the next lines.
         let mut value = value.trim().to_string();
         while !closed(&value) {
-            let (_, next) = lines.next().ok_or_else(|| fail("the list has no end"))?;
+            let (_, next) = lines.next().ok_or_else(|| fail(text::NO_END))?;
             value.push(' ');
             value.push_str(without_comment(next).trim());
         }
-        let names = list(&value).ok_or_else(|| fail("expected a list like [\"a\", \"b\"]"))?;
+        let names = list(&value).ok_or_else(|| fail(text::A_LIST))?;
         if key == os {
             found = names;
         }

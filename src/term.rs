@@ -1,5 +1,6 @@
 //! Printing and asking.
 
+use crate::text;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
@@ -74,7 +75,7 @@ impl Ui {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|h| h.is_absolute())
-            .ok_or("home folder is not known, set HOME")?;
+            .ok_or(text::NO_HOME)?;
         let real_home = home.canonicalize().map_err(|e| {
             format!(
                 "cannot open {}: {}",
@@ -176,7 +177,7 @@ impl Ui {
             if let Some(word) = words.iter().find(|w| answer == **w || answer == w[..1]) {
                 return word;
             }
-            self.say(&format!("please answer {}", words.join(", ")));
+            self.say(text::TYPE_LETTER);
         }
     }
 
