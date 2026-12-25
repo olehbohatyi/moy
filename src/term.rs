@@ -128,6 +128,17 @@ impl Ui {
         ));
     }
 
+    /// One line of a difference: `+`, `-` or a space, then the text.
+    pub fn change(&self, line: &str) {
+        let paint = match line.as_bytes().first() {
+            Some(b'+') if self.color => ("\x1b[32m", "\x1b[0m"),
+            Some(b'-') if self.color => ("\x1b[31m", "\x1b[0m"),
+            _ => ("", ""),
+        };
+        let line = escape(line, |c| c == '\t');
+        raw(&format!("{}{line}{}\n", paint.0, paint.1));
+    }
+
     pub fn can_ask(&self) -> bool {
         self.can_ask && !self.dry
     }

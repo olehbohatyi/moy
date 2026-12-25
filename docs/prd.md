@@ -37,7 +37,7 @@ All output is in small letters, except names of the user's files. Paths in the h
 | Commands | 6 | `attach` `detach` `status` `config` |
 | Dry run | 6 | `attach` `detach` `choose` |
 | States | 8 | `attached` `detached` `orphaned` `conflict` |
-| Answers | 4 | `okay` `skip` `back` `undo` `redo` |
+| Answers | 4 | `okay` `skip` `diff` `take` `back` `undo` `redo` |
 | Moving a folder in | 4 | `here` `skip` `stay` |
 
 Every line of the help has 19 characters when the folder is `~/.dotfiles` and the version has five:
@@ -192,7 +192,8 @@ Then, or directly with a name:
 | identical file | replace by the link, without a question |
 | a folder above is linked as a whole into the package, by 0.1.0 or GNU Stow | make it a normal folder with a link for each file, without a question |
 | a folder above is a foreign link | show as conflict, change nothing |
-| different file, or a foreign link | ask `back`, `skip` |
+| different file | ask `diff`, `take`, `back`, `skip` |
+| a foreign link, or a folder where a file should be | ask `back`, `skip` |
 | impossible (parent is not a folder, target contains the dotfiles folder, and so on) | show as conflict, change nothing |
 
 `skip` affects one path, the rest goes on. Files that are only at the target are not looked at.
@@ -234,7 +235,7 @@ Same order as the real run, no questions, ends with `nothing changed yet`.
 ```
 nvim   attach   ~/.config/nvim/init.lua
 zsh    choose   ~/.zshrc
-                back / skip
+                diff / take / back / skip
 
 nothing changed yet
 ```
@@ -245,6 +246,8 @@ nothing changed yet
 |---|---|---|
 | `okay` | yes | |
 | `skip` | leave alone | everywhere except failures |
+| `diff` | show the difference, then ask again | |
+| `take` | the version in the system goes into the package, the old one of the package becomes `.back` in the system, then attach | |
 | `back` | rename to `.back`, then attach | |
 | `undo` | bring back what was there | failures |
 | `redo` | try again | |
@@ -253,7 +256,11 @@ The first letter is enough. Enter, end of input, or no terminal give the default
 
 ### 8.7 Backups
 
-`<name>.back`, then `.back.2`, `.back.3`. A backup is never overwritten. The highest number is the newest.
+`<name>.back`, then `.back.2`, `.back.3`. A backup is never overwritten. The highest number is the newest. Backups are always in the system, never in the dotfiles folder, also the old version of the package after `take`.
+
+`take` copies the old version to the backup first, then puts the new one into the package in one step, and then sets the link. A failure on the way brings the old version back.
+
+`diff` runs the `diff` of the system, `-` is the package and `+` the system. For files that are not text it only shows both sizes.
 
 ### 8.8 Failures
 
@@ -298,7 +305,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 
 - If a whole folder or package is deleted while attached, and no other package has that folder, its orphaned links are not found. `moy d [name]` before deleting avoids that.
 - A new file next to a config is not in the dotfiles folder until `moy a [name] [path]`.
-- A program that saves by replacing a file replaces the link too. Status then shows a conflict. If it happens to `moy.toml`, `moy` starts anew; `back` keeps the edited file as `.back`.
+- A program that saves by replacing a file replaces the link too. Status then shows a conflict. If it happens to `moy.toml`, `moy` starts anew; `take` puts the edited file into the package.
 - When a folder link becomes a folder, everything in the package gets a link, also a cache that a program has written there.
 - Backups of whole folders made by 0.1.0 are only offered while the folder link is still there.
 - Two packages with the same target conflict with each other.

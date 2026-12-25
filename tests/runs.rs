@@ -356,11 +356,114 @@ fn conflict_with_a_file() {
     }
     let ran = home.answer("a zsh", "what\nb\n");
     assert_eq!(ran.code, 0, "{}", ran.out);
-    has(&ran, "~/.zshrc already exists [b] back [s] skip");
-    has(&ran, "please answer back, skip");
+    has(
+        &ran,
+        "~/.zshrc already exists [d] diff [t] take [b] back [s] skip",
+    );
+    has(&ran, "please answer diff, take, back, skip");
     has(&ran, "the old one is ~/.zshrc.back");
     assert_eq!(home.read(".zshrc"), "mine");
     assert_eq!(home.read(".zshrc.back"), "old");
+}
+
+#[test]
+fn take_puts_the_newer_file_into_the_package() {
+    let home = Home::with(&[("zsh/.zshrc", "old")]);
+    home.write(".zshrc", "newer");
+    fs::set_permissions(home.at(".zshrc"), fs::Permissions::from_mode(0o700)).unwrap();
+    home.write(".zshrc.back", "first");
+    let ran = home.all("t\n");
+    assert_eq!(ran.code, 0, "{}", ran.out);
+    has(&ran, "zsh attached ~/.zshrc");
+    has(&ran, "the old one is ~/.zshrc.back.2");
+    assert!(home.is_link(".zshrc"));
+    let ours = home.at(".dotfiles/zsh/.zshrc");
+    assert_eq!(fs::read_to_string(&ours).unwrap(), "newer");
+    assert_eq!(
+        fs::metadata(&ours).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(home.read(".zshrc.back"), "first");
+    assert_eq!(home.read(".zshrc.back.2"), "old");
+    // Nothing else is left in the package.
+    assert_eq!(fs::read_dir(home.at(".dotfiles/zsh")).unwrap().count(), 1);
+
+    // The version of the package can come back.
+    assert_eq!(home.answer("d zsh", "undo\n").code, 0);
+    assert_eq!(home.read(".zshrc"), "old");
+    assert_eq!(home.read(".dotfiles/zsh/.zshrc"), "newer");
+}
+
+#[test]
+fn a_failed_take_changes_nothing() {
+    for closed in [".abc", ".dotfiles/abc/.abc"] {
+        let home = Home::with(&[("abc/.abc/x", "old")]);
+        home.write(".abc/x", "newer");
+        let lock =
+            |mode| fs::set_permissions(home.at(closed), fs::Permissions::from_mode(mode)).unwrap();
+        let before = home.snapshot();
+        lock(0o555);
+        // Root ignores rights, then there is nothing to test.
+        let root = fs::write(home.at(closed).join("probe"), "").is_ok();
+        let ran = home.answer("a abc", "t\nr\nu\n");
+        lock(0o755);
+        if root {
+            return;
+        }
+        assert_eq!(ran.code, 1, "{}", ran.out);
+        assert_eq!(ran.out.matches("could not take ~/.abc/x").count(), 2);
+        assert_eq!(home.snapshot(), before, "{closed}");
+        assert_eq!(home.answer("a abc", "t\n").code, 0);
+        assert_eq!(home.read(".dotfiles/abc/.abc/x"), "newer");
+    }
+}
+
+#[test]
+fn diff_shows_the_difference_and_asks_again() {
+    let home = Home::with(&[("zsh/.zshrc", "a\n\tb\nc\n")]);
+    home.write(".zshrc", "a\n\tx\u{1b}[31m\nc");
+    let before = home.snapshot();
+    let ran = home.answer("a zsh", "d\nd\n\n");
+    assert_eq!(ran.code, 2);
+    let expected = [
+        "- ~/.dotfiles/zsh/.zshrc",
+        "+ ~/.zshrc",
+        "@@ -1,3 +1,3 @@",
+        " a",
+        "-\tb",
+        "-c",
+        "+\tx\\u{1b}[31m",
+        "+c",
+        "\\ no newline at end of file",
+    ];
+    assert_eq!(
+        ran.out.matches(&expected.join("\n")).count(),
+        2,
+        "{}",
+        ran.out
+    );
+    assert_eq!(ran.out.matches("[d] diff   [t] take").count(), 3);
+    assert_eq!(home.snapshot(), before);
+
+    // Then one of the others.
+    assert_eq!(home.answer("a zsh", "d\nt\n").code, 0);
+    assert!(home.is_link(".zshrc"));
+}
+
+#[test]
+fn diff_of_what_is_no_text() {
+    let home = Home::with(&[("app/.data", "a\0b"), ("zsh/.zshrc", "same")]);
+    home.write(".data", "a\0bcd");
+    home.write(".zshrc", "same");
+    fs::set_permissions(home.at(".zshrc"), fs::Permissions::from_mode(0o755)).unwrap();
+    has(
+        &home.answer("a app", "d\n"),
+        "not text - ~/.dotfiles/app/.data 3 bytes + ~/.data 5 bytes",
+    );
+    has(
+        &home.answer("a zsh", "d\n"),
+        "the same text, but only one of them is a program",
+    );
 }
 
 #[test]
@@ -394,7 +497,10 @@ fn a_folder_with_other_files_is_no_conflict() {
     // Only the file that differs is a question.
     let ran = home.all("b\n");
     assert_eq!(ran.code, 0, "{}", ran.out);
-    has(&ran, "~/.abc/config already exists [b] back [s] skip");
+    has(
+        &ran,
+        "~/.abc/config already exists [d] diff [t] take [b] back [s] skip",
+    );
     assert_eq!(home.read(".abc/config"), "mine");
     assert_eq!(home.read(".abc/config.back"), "old");
     assert!(home.is_link(".abc/both") && !home.is_link(".abc"));
@@ -421,6 +527,17 @@ fn foreign_link() {
     assert_eq!(home.read(".tmux.conf"), "mine");
     assert_eq!(home.read("other/tmux.conf"), "other");
     assert!(home.is_link(".tmux.conf.back"));
+}
+
+#[test]
+fn a_foreign_link_cannot_be_taken() {
+    let home = Home::with(&[("tmux/.tmux.conf", "mine")]);
+    home.write("other", "other");
+    symlink("other", home.at(".tmux.conf")).unwrap();
+    let ran = home.all("t\nd\n");
+    has(&ran, "[b] back [s] skip");
+    assert_eq!(ran.out.matches("please answer back, skip").count(), 2);
+    assert_eq!(home.read(".dotfiles/tmux/.tmux.conf"), "mine");
 }
 
 #[test]
@@ -1948,7 +2065,7 @@ fn dry_run_changes_nothing() {
     let expected = [
         "abc    attach   ~/.abc/x",
         "git    choose   ~/.gitconfig",
-        "                back / skip",
+        "                diff / take / back / skip",
         "tmux   choose   ~/.tmux.conf -> ~/other",
         "                back / skip",
         "zsh    attach   ~/.zshrc",
@@ -2207,7 +2324,7 @@ fn random_actions(seed: u64) {
             _ => {}
         }
         let words = [
-            "okay", "okay", "okay", "back", "back", "undo", "redo", "skip",
+            "okay", "okay", "okay", "back", "take", "take", "diff", "undo", "redo", "skip",
         ];
         let answers: Vec<&str> = (0..8).map(|_| dice.one(&words)).collect();
         // Sometimes a folder is closed, so that a step on the way fails.

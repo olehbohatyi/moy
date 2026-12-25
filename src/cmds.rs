@@ -780,6 +780,10 @@ impl<'a> Run<'a> {
                     let (now, was) = (self.ui.show(now), self.ui.show(was));
                     self.ui.say(&format!("your {was} is safe as {now}"));
                 }
+                if let Some((old, file)) = &undo.replaced {
+                    let (old, file) = (self.ui.show(old), self.ui.show(file));
+                    self.ui.say(&format!("the old {file} is safe as {old}"));
+                }
                 return false;
             }
             if answer == "undo" {
@@ -925,7 +929,13 @@ impl<'a> Run<'a> {
                 Err(why) => about.push(format!("cannot compare, {why}")),
             }
         }
-        let mut words = vec!["back"];
+        // Two files: which one is wanted?
+        let files = repo::all_shared() && matches!(state, State::File) && link.source.is_file();
+        let mut words = if files {
+            vec!["diff", "take", "back"]
+        } else {
+            vec!["back"]
+        };
         if !extra.is_empty() {
             words.push("take");
         }
@@ -950,9 +960,17 @@ impl<'a> Run<'a> {
             _ => ui.say(&format!("{path} already exists")),
         }
         about.iter().for_each(|line| ui.say(line));
-        let answer = ui.ask(&words, "skip");
+        let answer = loop {
+            match ui.ask(&words, "skip") {
+                "diff" => self.show_diff(link),
+                answer => break answer,
+            }
+        };
         if answer == "skip" {
             return self.finish(true, package, link);
+        }
+        if files && answer == "take" {
+            return self.renew(package, link);
         }
         let aside = disk::next_backup(&link.target);
         let done = self.attempt(&format!("attach {path}"), |undo| {
@@ -971,6 +989,80 @@ impl<'a> Run<'a> {
         });
         self.finish(done, package, link);
         self.say_kept(done.then_some(&*aside));
+    }
+
+    /// The file in the system is the one that is wanted.
+    fn renew(&mut self, package: &str, link: &Link) {
+        let mut old = None;
+        let mut kept = None;
+        let what = format!("take {}", self.ui.show(&link.target));
+        let done = self.attempt(&what, |undo| {
+            old = Some(disk::renew(&link.source, &link.target, undo)?);
+            kept = disk::replace_same(&self.repo.root, &link.source, &link.target, undo)?;
+            Ok(())
+        });
+        self.finish(done, package, link);
+        if done {
+            self.say_kept(old.as_deref());
+            self.say_kept(kept.as_deref());
+        }
+    }
+
+    /// `-` is the file in the package, `+` the one in the system.
+    fn show_diff(&self, link: &Link) {
+        let ui = self.ui;
+        let names = [("-", &link.source), ("+", &link.target)];
+        let texts = names.map(|(_, path)| fs::read(path));
+        let [Ok(ours), Ok(new)] = &texts else {
+            for ((_, path), text) in names.iter().zip(&texts) {
+                if let Err(e) = text {
+                    ui.say(&format!("cannot read {}: {}", ui.show(path), reason(e)));
+                }
+            }
+            return;
+        };
+        if ours == new {
+            return ui.say("the same text, but only one of them is a program");
+        }
+        let is_text = |text: &[u8]| !text.contains(&0) && std::str::from_utf8(text).is_ok();
+        if !is_text(ours) || !is_text(new) {
+            ui.say("not text");
+            for ((sign, path), text) in names.iter().zip([ours, new]) {
+                ui.change(&format!(
+                    "{sign} {}   {}",
+                    ui.show(path),
+                    count(text.len(), "byte")
+                ));
+            }
+            return;
+        }
+        let ran = std::process::Command::new("diff")
+            .args(["-a", "-u", "--"])
+            .args([&link.source, &link.target])
+            .env("LC_ALL", "C")
+            .output();
+        let text = match ran {
+            // 1 means that there is a difference.
+            Ok(ran) if ran.status.code() == Some(1) => ran.stdout,
+            Ok(ran) => {
+                let why = String::from_utf8_lossy(&ran.stderr);
+                return ui.say(&format!("diff failed\n{}", why.trim()));
+            }
+            Err(e) => return ui.say(&format!("cannot run diff: {}", reason(&e))),
+        };
+        for (sign, path) in names {
+            ui.change(&format!("{sign} {}", ui.show(path)));
+        }
+        // The first two lines are the names, with dates.
+        for line in String::from_utf8_lossy(&text)
+            .split_terminator('\n')
+            .skip(2)
+        {
+            match line.starts_with('\\') {
+                true => ui.change(&line.to_lowercase()),
+                false => ui.change(line),
+            }
+        }
     }
 
     /// same, diff, here, stay
