@@ -19,7 +19,7 @@ jobs:
   release:
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The tag must match the version in Cargo.toml
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -28,8 +28,8 @@ jobs:
             exit 1
           fi
           echo "FILE=moy-$version-$TARGET.tar.gz" >> "$GITHUB_ENV"
-      - run: rustup update stable && rustup default stable
-      - run: rustup target add "$TARGET"
+      # The version in rust-toolchain.toml.
+      - run: rustup toolchain install --no-self-update
       - run: cargo test --locked
       - run: cargo build --locked --release --target "$TARGET"
       - name: The binary must start, and support the minimum macOS

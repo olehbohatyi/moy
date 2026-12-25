@@ -279,7 +279,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 
 ## 9. Technical
 
-- Rust, edition 2021, no third-party crates.
+- Rust, edition 2024, no third-party crates. The version is pinned in `rust-toolchain.toml`, for CI and the release too, and updated by hand.
 - `main.rs` arguments, `cmds.rs` the commands, `repo.rs` folder, packages and states, `disk.rs` changes on disk, `cnfg.rs` `moy.toml`, `rule.rs` `.moyignore`, `term.rs` output and questions. File names have four letters.
 - Unit tests next to the code. `tests/runs.rs` runs the real binary in a temporary home folder.
 - Only macOS on Intel is supported, built for 10.12 and later. CI, tests and the release use only this system, like `boy`.
@@ -359,12 +359,29 @@ One milestone per heading, one issue per row, in this order.
 | 14 | Remove the private key check | A key is a file like any other, `.ssh` and `.gnupg` stay shared folders | pull request |
 | 15 | Add `.moyignore` and detach a single file | What a program keeps next to the configs is left alone, `moy d [name] [path]` works | pull request |
 
+### M6 Fixes and Rust update (v0.1.2)
+
+| # | Task | Done when | How |
+|---|---|---|---|
+| 16 | Update to Rust 1.101.0 and edition 2024 | The version is pinned, the binary still supports macOS 10.12 | pull request |
+| 17 | Show and remove dead links | A link to a file that is gone from the dotfiles folder is shown, and can be removed | design first, then pull request |
+| 18 | Take the name of a file from the disk | `moy a zsh ~/.ZSHRC` does not rename `~/.zshrc` | pull request |
+| 19 | Escape control characters in the output | The name of a file cannot change the output | pull request |
+| 20 | Protect releases and secrets on GitHub | Secret scanning is on, tags and releases cannot be changed | settings on GitHub |
+
+### M7 See and take changes (v0.2.0)
+
+| # | Task | Done when | How |
+|---|---|---|---|
+| 21 | Remove the deprecated code | `MOY_LIST` is gone, old folder links are still opened | pull request, when the owner says so |
+| 22 | Add the answers `diff` and `take` to a conflict | A newer config in the system can be compared and taken into the package | design first, then pull request |
+| 23 | Write a copy to the disk before the original is removed | A power cut cannot lose a file | pull request |
+| 24 | Test random actions | After any of them, every file still exists somewhere | pull request |
+
 ### Later, if needed
 
 | Idea | Note |
 |---|---|
 | Switch to another folder with `moy c [path]` | Today: `moy d`, then `moy c [path]` |
 | Binaries for Linux and Apple Silicon | Turn the CI and release jobs into a matrix |
-| Find dead links left by deleted files | More likely now that every file has a link |
-| Remove the deprecated code | After files only is tested in real use |
 | Publish on crates.io | GitHub Releases is enough for now |

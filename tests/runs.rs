@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -237,9 +237,10 @@ fn config_in_the_current_folder() {
     let home = Home::fresh(&[("zsh/.zshrc", "z")]);
     let folder = home.at(".dotfiles");
     let ran = home.run_in(&folder, "c", Some("\n"));
-    assert!(ran
-        .out
-        .starts_with("config ~/.dotfiles?\n[o] okay   [s] skip\n"));
+    assert!(
+        ran.out
+            .starts_with("config ~/.dotfiles?\n[o] okay   [s] skip\n")
+    );
     assert!(!home.exists(".config"));
     assert_eq!(home.run_in(&folder, "c", Some("o\n")).code, 0);
     assert!(home.is_link(".config/moy/moy.toml") && !home.is_link(".config/moy"));
@@ -529,7 +530,10 @@ fn takes_a_file_and_a_folder() {
     assert!(!home.exists(".dotfiles/nvim"));
     let ran = home.answer("a nvim .config/nvim/lua/", "o\n");
     assert_eq!(ran.code, 0, "{}", ran.out);
-    has(&ran, "~/.config/nvim/lua here a.lua take 1 file into ~/.dotfiles/nvim/.config/nvim/lua? [o] okay [s] skip");
+    has(
+        &ran,
+        "~/.config/nvim/lua here a.lua take 1 file into ~/.dotfiles/nvim/.config/nvim/lua? [o] okay [s] skip",
+    );
     assert!(home.is_link(".config/nvim/lua/a.lua") && !home.is_link(".config/nvim"));
     assert_eq!(home.read(".dotfiles/nvim/.config/nvim/lua/a.lua"), "a");
     assert_eq!(home.moy("a nvim ~/.config/nvim").code, 0);
@@ -612,7 +616,10 @@ fn takes_a_folder_without_what_must_stay() {
         assert_eq!(home.snapshot(), before);
     }
     let ran = home.moy("a amm ~/.ammonite --dry-run");
-    has(&ran, "amm attach ~/.ammonite/b.sc stay .git (git data) link (link) rt.jar (in .moyignore) cache/ (in .moyignore) nothing changed yet");
+    has(
+        &ran,
+        "amm attach ~/.ammonite/b.sc stay .git (git data) link (link) rt.jar (in .moyignore) cache/ (in .moyignore) nothing changed yet",
+    );
     assert_eq!(home.snapshot(), before);
 
     let ran = home.answer("a amm ~/.ammonite", "o\n");
@@ -1305,10 +1312,11 @@ fn the_first_column_fits_what_is_shown() {
     let home = Home::with(&[("abc/.abc", "a"), ("starship/.starship", "s")]);
     assert_eq!(home.moy("s abc").out, "abc   detached   ~/.abc\n");
     has(&home.moy("s"), "abc detached ~/.abc");
-    assert!(home
-        .moy("s")
-        .out
-        .starts_with("abc        detached   ~/.abc\n"));
+    assert!(
+        home.moy("s")
+            .out
+            .starts_with("abc        detached   ~/.abc\n")
+    );
     home.moy("a starship");
     let ran = home.moy("a --dry-run");
     assert!(
