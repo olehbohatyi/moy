@@ -47,7 +47,7 @@ moy c [path]        config
 | `moy a zsh ~/.zshrc` | move a file from the system into a package, and attach it |
 | `moy a nvim ~/.config/nvim` | the same for the files directly in a folder |
 | `moy a nvim ~/.config/nvim/*.lua` | the same for several files |
-| `moy d` | show the status, ask, then detach everything, moy too |
+| `moy d` | show the status, ask, then detach everything, moy too, unless a package cannot be read or has a link in it |
 | `moy d zsh` | detach one package |
 | `moy d zsh ~/.zshrc` | detach one file |
 | `moy s` | show all packages |
