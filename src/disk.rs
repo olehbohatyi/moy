@@ -491,6 +491,42 @@ pub fn place(
     make(source, link)
 }
 
+/// Wait until the disk really has this file or folder. Before that it may be
+/// only in memory, and a power cut would lose it.
+fn sync(path: &Path) -> Result<(), String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| at(path, e))?;
+    if meta.is_dir() {
+        for (_, path) in entries(path)? {
+            sync(&path)?;
+        }
+    } else if !meta.is_file() {
+        return Ok(());
+    }
+    let file = File::open(path).map_err(|e| at(path, e))?;
+    sync_open(&file).map_err(|e| at(path, e))
+}
+
+fn sync_open(file: &File) -> io::Result<()> {
+    // EINVAL, ENOTTY, ENOTSUP, EOPNOTSUPP: some disks, mostly in a network,
+    // cannot do it at all. moy has to work there too.
+    const CANNOT: [i32; 4] = [22, 25, 45, 102];
+    match file.sync_all() {
+        Err(e) if e.raw_os_error().is_some_and(|n| CANNOT.contains(&n)) => Ok(()),
+        done => done,
+    }
+}
+
+/// The same for a copy and the folders above it, which may be new as well.
+fn sync_copy(copy: &Path) -> Result<(), String> {
+    sync(copy)?;
+    for dir in copy.ancestors().skip(1) {
+        // A folder that is closed to us is not a new one of ours.
+        let Ok(file) = File::open(dir) else { break };
+        sync_open(&file).map_err(|e| at(dir, e))?;
+    }
+    Ok(())
+}
+
 /// Replace something by a link to an identical copy. Returns the backup if it
 /// had to be kept because the content changed in the meantime.
 pub fn replace_same(
@@ -498,6 +534,8 @@ pub fn replace_same(
     link: &Path,
     undo: &mut Undo,
 ) -> Result<Option<PathBuf>, String> {
+    // The original will be gone, so the copy has to be safe before.
+    sync_copy(source)?;
     let aside = next_backup(link);
     place(source, link, Some(&aside), undo, &make_link)?;
     // The link is in place: from here on nothing needs to be taken back.
@@ -546,6 +584,30 @@ pub fn copy_in(from: &Path, to: &Path, undo: &mut Undo) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_that_cannot_be_synced_replaces_nothing() {
+        let dir = temp("sync");
+        let source = dir.join("repo/app/sub");
+        let link = dir.join("link");
+        for top in [&source, &link] {
+            fs::create_dir_all(top).unwrap();
+            fs::write(top.join("file"), "x").unwrap();
+        }
+        // Nobody may read it, so it cannot be synced either.
+        let file = source.join("file");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        let mut undo = Undo::default();
+        assert!(replace_same(&source, &link, &mut undo).is_err());
+        assert!(undo.moved.is_none() && newest_backup(&link).is_none());
+        assert_eq!(fs::read(link.join("file")).unwrap(), b"x");
+
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(replace_same(&source, &link, &mut undo), Ok(None));
+        assert_eq!(fs::read_link(&link).unwrap(), source);
+        assert!(newest_backup(&link).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
     use std::cell::Cell;
 
     fn temp(name: &str) -> PathBuf {
