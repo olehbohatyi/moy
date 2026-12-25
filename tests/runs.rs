@@ -182,7 +182,7 @@ fn first_run() {
     let before = home.snapshot();
     for args in ["a", "s", "a zsh"] {
         let ran = home.answer(args, "\n");
-        assert_eq!(ran.code, 1);
+        assert_eq!(ran.code, 2);
         has(&ran, "config ~/.dotfiles? [o] okay [s] skip");
         has(&ran, "start: moy c [path]");
         assert_eq!(home.moy(args).code, 1);
@@ -821,6 +821,10 @@ fn takes_several_files() {
     home.write(".a", "a");
     home.write(".b", "b");
     let ran = home.answer("a abc ~/.a ~/.b", "s\ns\n");
+    assert_eq!(ran.out.matches("config ~/.dotfiles?").count(), 1);
+    assert_eq!(ran.code, 2);
+    // An error before the question still counts.
+    let ran = home.answer("a abc /etc/hosts ~/.a ~/.b", "s\ns\n");
     assert_eq!(ran.out.matches("config ~/.dotfiles?").count(), 1);
     assert_eq!(ran.code, 1);
     // Also if it cannot be done.
@@ -2495,6 +2499,10 @@ fn help_comes_also_when_the_first_run_is_not_finished() {
     has(&ran, "~/.config/moy/moy.toml already exists");
     has(&ran, "folder: not set yet moy a [name] attach");
     assert_eq!(ran.code, 2);
+    // The other commands say why they stop, with the same code.
+    let ran = home.answer("s", "o\ns\n");
+    has(&ran, "no config found yet start: moy c [path]");
+    assert_eq!(ran.code, 2);
     let ran = home.answer("", "o\nb\n");
     assert!(ran.out.contains("\n\nstable: moy @"), "{}", ran.out);
     assert_eq!(ran.code, 0);
@@ -2520,6 +2528,24 @@ fn detach_does_not_hide_a_link_in_the_package() {
     let ran = home.moy("d moy");
     has(&ran, "moy will start anew");
     assert_eq!(ran.code, 2);
+}
+
+#[test]
+fn a_skipped_package_with_a_link_keeps_moy() {
+    let home = Home::with(&[("abc/.abc", "a"), ("zsh/.zshrc", "z")]);
+    assert_eq!(home.all("").code, 0);
+    let source = home.at(".dotfiles/abc/.abc");
+    fs::remove_file(&source).unwrap();
+    symlink("/etc/hosts", &source).unwrap();
+    let skip = "[skip]\nmacos = [\"abc\"]\nlinux = [\"abc\"]\n";
+    home.write(".dotfiles/moy/.config/moy/moy.toml", skip);
+    // It is skipped, but its old link may still be there, as here.
+    let ran = home.answer("d", "okay\n");
+    has(&ran, "cannot detach abc ~/.dotfiles/abc/.abc is a link");
+    has(&ran, "detach all but moy?");
+    assert_eq!(ran.code, 2);
+    assert!(home.is_link(".abc") && !home.exists(".zshrc"));
+    assert!(home.is_link(".config/moy/moy.toml"));
 }
 
 #[test]

@@ -53,17 +53,23 @@ pub fn help(ui: &Ui, offers: bool) -> Result<Outcome, String> {
 
 // ------------------------------------------------------------------- config
 
-/// The configured folder. On the first run, offer ~/.dotfiles.
-fn open(ui: &Ui) -> Result<Repo, String> {
+/// The configured folder. On the first run, offer ~/.dotfiles. None if the user
+/// has answered `skip`: that is no error.
+fn open(ui: &Ui) -> Result<Option<Repo>, String> {
     if let Some(repo) = Repo::configured(ui) {
-        return Ok(repo);
+        return Ok(Some(repo));
     }
     if !ui.home.join(USUAL).is_dir() {
         return Err(format!("{}\n{}", text::NO_USUAL, text::START));
     }
     // The hint also tells `each` that there is no use in the next path.
-    let (repo, _) = offer(ui).map_err(|why| format!("{why}\n{}", text::START))?;
-    repo.ok_or(format!("{}\n{}", text::NO_CONFIG, text::START))
+    let (repo, outcome) = offer(ui).map_err(|why| format!("{why}\n{}", text::START))?;
+    let none = format!("{}\n{}", text::NO_CONFIG, text::START);
+    if repo.is_none() && outcome == Outcome::Left {
+        term::err(&none);
+        return Ok(None);
+    }
+    repo.map(Some).ok_or(none)
 }
 
 /// Ask to use ~/.dotfiles. No folder if it is not there, or not wanted.
@@ -175,7 +181,9 @@ fn configure(ui: &Ui, repo: Repo) -> Result<Outcome, String> {
 // ------------------------------------------------------------------- status
 
 pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
-    let repo = open(ui)?;
+    let Some(repo) = open(ui)? else {
+        return Ok(Outcome::Left);
+    };
     let skipped = repo.skipped()?;
     let packages = repo.packages(ui)?;
     let mut run = Run::new(ui, repo, &packages);
@@ -233,7 +241,9 @@ pub fn status(ui: &Ui, name: Option<&str>) -> Result<Outcome, String> {
 // ------------------------------------------------------------------- attach
 
 pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
-    let repo = open(ui)?;
+    let Some(repo) = open(ui)? else {
+        return Ok(Outcome::Left);
+    };
     let skipped = repo.skipped()?;
     let mut packages = repo.packages(ui)?;
     let mut dead = Vec::new();
@@ -327,7 +337,9 @@ pub fn attach_all(ui: &Ui) -> Result<Outcome, String> {
 }
 
 pub fn attach_one(ui: &Ui, name: &str) -> Result<Outcome, String> {
-    let repo = open(ui)?;
+    let Some(repo) = open(ui)? else {
+        return Ok(Outcome::Left);
+    };
     let name = &*repo.real_name(name);
     let mut package = known(ui, &repo, name)?;
     repo.unwanted(ui, &mut package, false, &mut Vec::new());
@@ -361,8 +373,13 @@ pub fn each(
 ) -> Result<Outcome, String> {
     let mut worst = Outcome::Good;
     let mut done = false;
+    let first_run = Repo::configured(ui).is_none();
     for path in paths {
         match work(ui, name, path) {
+            // The first run is not wanted: do not ask again for each path.
+            Ok(Outcome::Left) if first_run && Repo::configured(ui).is_none() => {
+                return Ok(worst.max(Outcome::Left));
+            }
             Ok(outcome) => {
                 worst = worst.max(outcome);
                 done = true;
@@ -397,7 +414,9 @@ pub fn take_in(ui: &Ui, name: &str, path: &Path) -> Result<Outcome, String> {
         return Err(format!("{shown} is shared\n{}", text::PART));
     }
 
-    let repo = open(ui)?;
+    let Some(repo) = open(ui)? else {
+        return Ok(Outcome::Left);
+    };
     let name = &*repo.real_name(name);
     // What the package has already counts, also if the system has it in another
     // case or not at all.
