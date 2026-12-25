@@ -60,8 +60,9 @@ pub struct Link {
 pub struct Package {
     pub name: String,
     pub links: Vec<Link>,
-    /// A link inside the package. Then the package is not attached.
-    pub stray: Option<PathBuf>,
+    /// Why the package cannot be attached: there is a link in it, or a folder
+    /// that cannot be read.
+    pub bad: Option<String>,
     pub rules: Rules,
 }
 
@@ -70,7 +71,7 @@ impl Package {
         Package {
             name: name.into(),
             links: Vec::new(),
-            stray: None,
+            bad: None,
             rules: Rules::default(),
         }
     }
@@ -182,7 +183,11 @@ impl Repo {
             };
             // Files next to the packages, like README.md, are fine.
             if path.is_dir() {
-                all.push(self.package(ui, name)?);
+                // One bad package does not stop the others.
+                all.push(self.package(ui, name).unwrap_or_else(|why| Package {
+                    bad: Some(why),
+                    ..Package::empty(name)
+                }));
             }
         }
         for (name, link) in self.orphans(ui) {
@@ -219,7 +224,7 @@ impl Repo {
     /// the folder. `dead` has the ones found so far, in all packages.
     pub fn unwanted(&self, ui: &Ui, package: &mut Package, skip: bool, dead: &mut Vec<PathBuf>) {
         if skip {
-            package.stray = None;
+            package.bad = None;
         }
         let all = std::mem::take(&mut package.links).into_iter();
         let (unwanted, wanted): (Vec<_>, Vec<_>) = all.partition(|l| skip || l.ignored);
@@ -327,13 +332,16 @@ impl Repo {
 
     pub fn package(&self, ui: &Ui, name: &str) -> Result<Package, String> {
         let dir = self.root.join(name);
-        let mut package = Package {
-            name: name.into(),
-            links: Vec::new(),
-            stray: disk::find(&dir, &|_, meta| meta.is_symlink()),
-            rules: Rules::default(),
+        let stray = disk::find(&dir, &|_, meta| meta.is_symlink());
+        let why = |stray: &PathBuf| {
+            let stray = ui.show(stray);
+            format!("{stray} is a link, the dotfiles folder holds only files")
         };
-        if package.stray.as_ref() != Some(&dir) {
+        let mut package = Package {
+            bad: stray.as_ref().map(why),
+            ..Package::empty(name)
+        };
+        if stray.as_ref() != Some(&dir) {
             collect(ui, &dir, Path::new(""), &mut package)?;
         }
         for link in &mut package.links {

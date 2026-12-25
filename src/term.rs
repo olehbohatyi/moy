@@ -62,7 +62,11 @@ fn tilde(path: &Path, homes: &[&Path]) -> String {
 
 /// System messages in the same style as ours.
 pub fn reason(e: &io::Error) -> String {
-    e.to_string().to_lowercase()
+    let text = e.to_string().to_lowercase();
+    match text.split_once(" (os error ") {
+        Some((text, _)) => text.into(),
+        None => text,
+    }
 }
 
 impl Ui {

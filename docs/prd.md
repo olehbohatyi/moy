@@ -58,17 +58,19 @@ moy a / d --dry-run
 
 | Command | Does |
 |---|---|
-| `moy` | help with version and folder |
+| `moy`, `moy --help` | help with version and folder, `folder: not set yet` before the first run |
 | `moy a` | status, one question, then attach all packages |
 | `moy a [name]` | attach one package, without the general question |
 | `moy a [name] [path]` | move a config from the system into the package, and attach it. Only in the README, not in the help |
 | `moy d` | status, one question, then detach everything including moy |
 | `moy d [name]` | detach one package, without the general question |
 | `moy d [name] [path]` | detach one file. Only in the README, not in the help |
-| `moy s [name]` | status of all, or of what matches in package name or path |
+| `moy s [name]` | status of all, or of what matches in package name or path, in any case |
 | `moy c [path]` | configure the folder, or show it |
 
-The full words work too. `--dry-run` works with `a`, `d` and `c`; `s` only reads anyway. There is no `--help` and no `--version`.
+The full words work too. `--dry-run` works with `a`, `d` and `c`; `s` only reads anyway. There is no `--version`, the help shows it.
+
+On the first run `moy`, `moy a` and `moy s` offer `~/.dotfiles` if it is there. `moy d` and `moy --help` do not ask.
 
 Exit codes: `0` as asked, `1` error, `2` something was left alone (a conflict, or a question answered with `skip`).
 
@@ -111,13 +113,15 @@ Every folder in the root is a package, except names that start with a dot. Files
 
 `moy` is configured when `~/.config/moy/moy.toml` leads to `<folder>/moy/.config/moy/moy.toml`. That link also tells where the folder is; the path is written nowhere.
 
-Without it, any command is a first run:
+Without it, `moy`, `moy a` and `moy s` are a first run:
 
-| Situation | `moy` |
-|---|---|
-| `~/.dotfiles` exists | asks `config ~/.dotfiles?`; after `okay` the command goes on |
-| it does not exist | says so and points to `moy c` |
-| dry run, or nobody to ask | points to `moy c` |
+| Situation | `moy a`, `moy s` | `moy` |
+|---|---|---|
+| `~/.dotfiles` exists | ask `config ~/.dotfiles?`; after `okay` the command goes on | the same, then the help |
+| it does not exist | say so and point to `moy c` | the help, with `folder: not set yet` |
+| dry run, or nobody to ask | point to `moy c` | the help, with `folder: not set yet` |
+
+`moy d` never asks and points to `moy c`. `moy --help` never asks and shows the help.
 
 No other folder name is looked for.
 
@@ -230,6 +234,7 @@ moy will start anew
 - The files stay in the dotfiles folder. Unless `undo` brings back a backup, a program has no config until the next attach.
 - If a backup exists, `moy` asks `undo` or `skip`. `undo` brings back the newest one. This also works later, when the link is already gone.
 - `moy` itself goes last. The next run is a first run.
+- If a package cannot be read or has a link in it, `moy` does not know all of its links, and some may stay. `moy` stays too, and asks `detach all but moy?`. Run `moy d` again when the package is in order. A skipped package counts too, since it may still be attached. `moy d moy` detaches `moy` in any case.
 
 ### 8.5 Dry run
 
@@ -290,7 +295,7 @@ Before anything is renamed, `moy` creates and removes a test link in the same fo
 - Links and special files.
 - A nested `.git`, when a folder is moved in.
 
-A link found inside the dotfiles folder is reported, and its package is not attached.
+A link found inside the dotfiles folder is reported, and its package is not attached. The same goes for a folder that cannot be read; the other packages go on.
 
 ### 8.10 Settings
 
@@ -408,6 +413,7 @@ One milestone per heading, one issue per row, in this order.
 | 24 | Test random actions | After any of them, every file still exists somewhere | pull request |
 | 25 | Read `.moyignore` without git | `moy s` works on a computer without git, the answers are the ones of git | pull request |
 | 26 | Repair the links after the dotfiles folder has moved | `mv`, `moy c [path]` and `moy a` are enough | pull request |
+| 27 | Fix small faults in status, detach and help | One unreadable folder does not stop the rest, `moy` shows the help also when the first run is skipped | pull request |
 
 ### Later, if needed
 
