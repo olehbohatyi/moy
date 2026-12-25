@@ -324,6 +324,7 @@ Skipped packages are not attached and not shown, unless they are attached alread
 ## 10. Known limits
 
 - If a whole folder or package is deleted while attached, and no other package has that folder, its orphaned links are not found. `moy d [name]` before deleting avoids that.
+- Links into a disk in `/Volumes` stay a conflict after the disk was removed or renamed.
 - A link to a file that was deleted before the dotfiles folder has moved is not found any more.
 - A new file next to a config is not in the dotfiles folder until `moy a [name] [path]`.
 - A program that saves by replacing a file replaces the link too. Status then shows a conflict. If it happens to `moy.toml`, `moy` starts anew; `take` puts the edited file into the package.
